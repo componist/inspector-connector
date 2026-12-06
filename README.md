@@ -1,0 +1,248 @@
+# componist/inspector-connector
+
+Laravel SDK for [Inspector](https://github.com/componist/inspector-connector). It attaches to an existing Laravel app and sends exceptions, HTTP, SQL, outbound HTTP calls, jobs, the scheduler, Artisan commands, logs, cache, and Livewire to the Inspector platform.
+
+The SDK stays thin on purpose: no local store, no queue, no outbox. Events live only in the PHP process memory. Network errors and rejected requests are swallowed — the host app keeps running.
+
+## Requirements
+
+- PHP **8.5+**
+- Laravel with `illuminate/support` and `illuminate/http` **>= 11**
+- A project on the Inspector platform and an API key (`obs_…`)
+
+`Observability\Laravel\ObservabilityServiceProvider` is loaded through Composer package discovery. You do not register it in `bootstrap/providers.php`.
+
+## Installation
+
+```bash
+composer require componist/inspector-connector
+```
+
+Without a stable release, install straight from GitHub:
+
+```bash
+composer config repositories.inspector-connector vcs https://github.com/componist/inspector-connector
+composer require componist/inspector-connector:dev-main
+```
+
+Publishing the config is optional. Without it, the SDK reads the bundled file and the `OBSERVABILITY_*` variables.
+
+```bash
+php artisan vendor:publish --tag=observability-config
+```
+
+That writes `config/observability.php` into the host app.
+
+## Configuration
+
+Required in the `.env` of the **monitored** app (not the platform, except when dogfooding):
+
+```env
+OBSERVABILITY_ENABLED=true
+OBSERVABILITY_ENDPOINT=https://your-platform.example/api/v1/ingest
+OBSERVABILITY_PROJECT_KEY=obs_...
+OBSERVABILITY_ENVIRONMENT=production
+```
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `OBSERVABILITY_ENABLED` | `true` | Master switch. `false` registers no watchers and sends nothing. |
+| `OBSERVABILITY_ENDPOINT` | `http://localhost/api/v1/ingest` | `POST` target for batches. The config URL is the same path with `/ingest` replaced by `/config`. |
+| `OBSERVABILITY_PROJECT_KEY` | empty | Bearer token. Empty means the SDK stays silent even when `enabled` is true. |
+| `OBSERVABILITY_ENVIRONMENT` | `APP_ENV`, otherwise `production` | Environment name on the batch and on the remote-config request. |
+| `OBSERVABILITY_TIMEOUT` | `2.0` | HTTP timeout in seconds for ingest and remote config. |
+| `OBSERVABILITY_INSTANCE_ID` | Hash of hostname, `app.name`, and PHP SAPI | Stable instance id in headers and the SDK payload. |
+| `OBSERVABILITY_REMOTE_CONFIG` | `true` | On boot, `GET /api/v1/config` and overlay local collector and sampling values. |
+| `OBSERVABILITY_REMOTE_CONFIG_CACHE` | `60` | Remote-config cache lifetime in seconds. |
+| `OBSERVABILITY_LOG_MIN_LEVEL` | `info` | Minimum level for the log collector (`debug` … `emergency`). |
+
+Nothing happens without a project key. Local apps that are not pointed at a platform do not try to send on every request.
+
+### Dogfooding (the platform watches itself)
+
+When `OBSERVABILITY_ENDPOINT` points at the same app:
+
+```env
+OBSERVABILITY_ENDPOINT="${APP_URL}/api/v1/ingest"
+OBSERVABILITY_REMOTE_CONFIG=false
+```
+
+Otherwise remote config and the end-of-request flush call `api/v1/*` on the same workers and can stall PHP-FPM. The SDK skips instrumentation on `api/v1/config`, `api/v1/ingest`, and `api/v1/deployments`, and it does not report outbound calls to its own endpoint URL as external HTTP.
+
+### Verify the connection
+
+```bash
+php artisan observability:test
+```
+
+The command checks enabled, endpoint, and project key, then:
+
+1. `GET /api/v1/config` — remote config is reachable.
+2. `POST /api/v1/ingest` — a `custom` event named `observability.test`, bypassing the buffer.
+
+Exit code `0` means both succeeded. The command collector ignores `observability:test` itself.
+
+## What is captured
+
+Watchers register on boot once the SDK is enabled and a project key is set. Each collector has its own switch. Remote config can override the switches marked `*` and the sampling rates. Cache, middleware, and Livewire follow local config only.
+
+| Env | Default | Event type | Source |
+|---|---|---|---|
+| `OBSERVABILITY_COLLECT_EXCEPTIONS` | `true` | `exception` | Laravel `reportable` |
+| `OBSERVABILITY_COLLECT_HTTP` * | `true` | `http` | `RequestHandled` (web only, not console) |
+| `OBSERVABILITY_COLLECT_QUERIES` * | `true` | `query` | `DB::listen` during the request |
+| `OBSERVABILITY_COLLECT_EXTERNAL_HTTP` * | `true` | `external_http` | Laravel HTTP client (`ResponseReceived`, `ConnectionFailed`) |
+| `OBSERVABILITY_COLLECT_JOBS` * | `true` | `job` | `JobProcessed`, `JobFailed` |
+| `OBSERVABILITY_COLLECT_SCHEDULER` * | `true` | `scheduler` | `ScheduledTaskFinished`, `ScheduledTaskFailed` |
+| `OBSERVABILITY_COLLECT_COMMANDS` * | `true` | `command` | `CommandFinished` |
+| `OBSERVABILITY_COLLECT_LOGS` * | `true` | `log` | `MessageLogged` at or above `OBSERVABILITY_LOG_MIN_LEVEL` |
+| `OBSERVABILITY_COLLECT_CACHE` | `true` | `cache` | Hit, miss, write, forget |
+| `OBSERVABILITY_COLLECT_MIDDLEWARE` | `true` | `span` (`kind=middleware`) | Route middleware names, without their own duration |
+| `OBSERVABILITY_COLLECT_LIVEWIRE` | `true` | `span` (`kind=livewire`) | `component.hydrate` / `component.dehydrate`, only when Livewire is installed |
+
+`*` means the platform can set that switch per environment through remote config. Platform type names are `exception`, `http`, `query`, `external_http`, `job`, `scheduler`, `command`, and `log`.
+
+Per collector:
+
+- **Exceptions.** Class, message, file, line, and stack. The first frame is the throw site. Argument values from the trace are not sent.
+- **HTTP.** Method, path, status, duration in milliseconds, peak memory. The platform marks slow requests; the SDK does not.
+- **SQL.** SQL text, connection name, duration. Bindings are not sent.
+- **External HTTP.** Method, URL, host, status, duration, `failed`. Connection failures set `error_message`. Calls to the SDK's own ingest and config URLs are dropped.
+- **Jobs.** Job name, queue, connection, status `processed` or `failed`, attempts. Failures include the exception message.
+- **Scheduler.** Task name (description, otherwise command), cron expression, status, duration. Failures include the exception message.
+- **Commands.** Command name, exit code, status `finished` (0) or `failed`, duration. Ignored: `schedule:run`, `schedule:finish`, `schedule:work`, `queue:work`, `queue:listen`, `horizon`, `horizon:work`, and `observability:test`.
+- **Logs.** Level, message (max 4000 characters), optional channel. The context key `exception` is removed. Context larger than 4000 bytes of JSON becomes `{ "_truncated": true }`.
+- **Cache.** Operation `hit`, `miss`, `write`, or `forget`, plus key and store. At most 100 events per request; further events are dropped. The buffer is sent with the HTTP request.
+- **Livewire.** Component class and phase `hydrate` or `dehydrate`. If Livewire is not installed, the watcher registers nothing.
+
+## Sampling
+
+Before send, the SDK decides per event whether to keep it. Rates are `0`–`100`. `100` keeps everything, `0` drops the type. In between the decision is deterministic: `sha256(projectKey|type|traceId)` (an idempotency seed when there is no trace). The same trace is kept or dropped as a whole.
+
+Defaults in `config/observability.php`:
+
+| Type | Env | Default |
+|---|---|---|
+| `exception` | `OBSERVABILITY_SAMPLE_EXCEPTION` | 100 |
+| `http` | `OBSERVABILITY_SAMPLE_HTTP` | 100 |
+| `query` | `OBSERVABILITY_SAMPLE_QUERY` | 100 |
+| `external_http` | `OBSERVABILITY_SAMPLE_EXTERNAL_HTTP` | 100 |
+| `job` | `OBSERVABILITY_SAMPLE_JOB` | 100 |
+| `scheduler` | `OBSERVABILITY_SAMPLE_SCHEDULER` | 100 |
+| `command` | `OBSERVABILITY_SAMPLE_COMMAND` | 100 |
+| `log` | `OBSERVABILITY_SAMPLE_LOG` | 25 |
+| `cache` | `OBSERVABILITY_SAMPLE_CACHE` | 50 |
+| `span` | `OBSERVABILITY_SAMPLE_SPAN` | 100 |
+| `custom` | `OBSERVABILITY_SAMPLE_CUSTOM` | 100 |
+
+Remote config overwrites these rates when the platform sends them. Unknown types with no entry are kept (rate 100). The platform filters again at ingest.
+
+## Remote config
+
+On boot, when `OBSERVABILITY_REMOTE_CONFIG=true` and a project key is set:
+
+```http
+GET {endpoint with /ingest removed}/config?environment=production&sdk_name=observability-laravel&sdk_version=0.1.0
+Authorization: Bearer obs_...
+```
+
+Response fields the SDK applies:
+
+- `collectors` — only the types marked `*` in the table above
+- `sampling` — rates clamped to 0–100
+- `thresholds.slow_request_ms`, `slow_query_ms`, `slow_external_http_ms` — stored in local config; the platform marks slow events
+- `config_version`, `profile`, `capture_mode`
+
+The response is stored in the Laravel cache at `observability.remote_config.{projectKey}.{environment}`. A failure (timeout, 4xx/5xx, cache down) changes nothing: the host app boots with the env defaults.
+
+## Transport
+
+`Observability\Laravel\Client` collects events in an in-memory buffer.
+
+- **Web.** Flush runs in the process `terminating` callback. When `fastcgi_finish_request` exists, the response is finished first. The user does not wait on the platform HTTP call.
+- **Console and queue.** `runningInConsole()` is true, so every `send()` flushes immediately. Workers have no request lifecycle.
+
+A batch:
+
+```json
+{
+  "schema_version": "1",
+  "environment": "production",
+  "sdk": {
+    "name": "observability-laravel",
+    "version": "0.1.0",
+    "instance_id": "…",
+    "hostname": "app-1",
+    "runtime": "php-8.5",
+    "framework": "laravel"
+  },
+  "sent_at": "2026-12-06T10:00:00+00:00",
+  "idempotency_key": "…",
+  "events": []
+}
+```
+
+Auth is `Authorization: Bearer {OBSERVABILITY_PROJECT_KEY}`. The SDK also sets:
+
+- `X-Observability-SDK-Name`
+- `X-Observability-SDK-Version`
+- `X-Observability-Instance-Id`
+- `X-Observability-Hostname`
+- `X-Observability-Runtime`
+- `X-Observability-Framework`
+
+Events from one web request share an idempotency key (the trace id). The platform can deduplicate a repeated batch. There is no retry and no local database: a failed flush is gone.
+
+## Custom events
+
+Resolve `Observability\Laravel\Observability` from the container. Every method swallows its own send failures.
+
+```php
+use Observability\Laravel\Observability;
+
+public function __construct(private Observability $observability) {}
+
+public function checkout(Order $order): void
+{
+    $this->observability->track('order.placed', [
+        'order_id' => $order->id,
+        'total_cents' => $order->total_cents,
+    ]);
+}
+```
+
+`track()` sends type `business` with `name` and `properties`.
+
+Measure a section (type `span`):
+
+```php
+$result = $this->observability->span('invoice.render', function () use ($invoice) {
+    return $this->renderer->render($invoice);
+}, ['invoice_id' => $invoice->id], 'internal');
+```
+
+The callback always runs, even when the following send fails. Exceptions thrown by the callback are not swallowed.
+
+A span without a measured duration (type `custom`):
+
+```php
+$this->observability->customSpanEvent('feature.flag.evaluated', [
+    'flag' => 'new-checkout',
+    'enabled' => true,
+]);
+```
+
+Web requests get a trace id (UUID without dashes) while the request watcher is active. `track`, `span`, and `customSpanEvent` attach that id. It is cleared after the request.
+
+## Failure behavior
+
+Monitoring must not take down the host app.
+
+- Exceptions inside the SDK are caught.
+- HTTP errors and ingest timeouts are caught.
+- Remote-config failures leave the local defaults in place.
+- `OBSERVABILITY_ENABLED=false` or an empty project key turns the SDK off before watchers are registered.
+
+## License
+
+MIT.

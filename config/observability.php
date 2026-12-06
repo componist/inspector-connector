@@ -1,0 +1,45 @@
+<?php
+
+return [
+    'enabled' => env('OBSERVABILITY_ENABLED', true),
+    'endpoint' => env('OBSERVABILITY_ENDPOINT', 'http://localhost/api/v1/ingest'),
+    'project_key' => env('OBSERVABILITY_PROJECT_KEY'),
+    'environment' => env('OBSERVABILITY_ENVIRONMENT', env('APP_ENV', 'production')),
+    'instance_id' => env('OBSERVABILITY_INSTANCE_ID'),
+    'timeout' => (float) env('OBSERVABILITY_TIMEOUT', 2.0),
+    'remote_config' => [
+        'enabled' => (bool) env('OBSERVABILITY_REMOTE_CONFIG', true),
+        'cache_seconds' => (int) env('OBSERVABILITY_REMOTE_CONFIG_CACHE', 60),
+        'version' => null,
+        'profile' => null,
+        'capture_mode' => null,
+    ],
+    'collectors' => [
+        'exceptions' => (bool) env('OBSERVABILITY_COLLECT_EXCEPTIONS', true),
+        'http' => (bool) env('OBSERVABILITY_COLLECT_HTTP', true),
+        'queries' => (bool) env('OBSERVABILITY_COLLECT_QUERIES', true),
+        'external_http' => (bool) env('OBSERVABILITY_COLLECT_EXTERNAL_HTTP', true),
+        'jobs' => (bool) env('OBSERVABILITY_COLLECT_JOBS', true),
+        'scheduler' => (bool) env('OBSERVABILITY_COLLECT_SCHEDULER', true),
+        'commands' => (bool) env('OBSERVABILITY_COLLECT_COMMANDS', true),
+        'logs' => (bool) env('OBSERVABILITY_COLLECT_LOGS', true),
+        'cache' => (bool) env('OBSERVABILITY_COLLECT_CACHE', true),
+        'middleware' => (bool) env('OBSERVABILITY_COLLECT_MIDDLEWARE', true),
+        'livewire' => (bool) env('OBSERVABILITY_COLLECT_LIVEWIRE', true),
+    ],
+    'log_min_level' => env('OBSERVABILITY_LOG_MIN_LEVEL', 'info'),
+    // Platform event types; overridden by RemoteConfig when available.
+    'sampling' => [
+        'exception' => (int) env('OBSERVABILITY_SAMPLE_EXCEPTION', 100),
+        'http' => (int) env('OBSERVABILITY_SAMPLE_HTTP', 100),
+        'query' => (int) env('OBSERVABILITY_SAMPLE_QUERY', 100),
+        'external_http' => (int) env('OBSERVABILITY_SAMPLE_EXTERNAL_HTTP', 100),
+        'job' => (int) env('OBSERVABILITY_SAMPLE_JOB', 100),
+        'scheduler' => (int) env('OBSERVABILITY_SAMPLE_SCHEDULER', 100),
+        'command' => (int) env('OBSERVABILITY_SAMPLE_COMMAND', 100),
+        'log' => (int) env('OBSERVABILITY_SAMPLE_LOG', 25),
+        'cache' => (int) env('OBSERVABILITY_SAMPLE_CACHE', 50),
+        'span' => (int) env('OBSERVABILITY_SAMPLE_SPAN', 100),
+        'custom' => (int) env('OBSERVABILITY_SAMPLE_CUSTOM', 100),
+    ],
+];

@@ -1,0 +1,29 @@
+{
+    "name": "componist/inspector-connector",
+    "description": "Laravel SDK for Inspector — exceptions, HTTP, SQL, jobs, and more.",
+    "type": "library",
+    "license": "MIT",
+    "homepage": "https://github.com/componist/inspector-connector",
+    "support": {
+        "issues": "https://github.com/componist/inspector-connector/issues",
+        "source": "https://github.com/componist/inspector-connector"
+    },
+    "require": {
+        "php": "^8.5",
+        "illuminate/support": ">=11.0",
+        "illuminate/http": ">=11.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Observability\\Laravel\\": "src/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Observability\\Laravel\\ObservabilityServiceProvider"
+            ]
+        }
+    },
+    "minimum-stability": "stable"
+}

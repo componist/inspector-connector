@@ -1,0 +1,148 @@
+<?php
+
+namespace Observability\Laravel\Watchers;
+
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Foundation\Http\Events\RequestHandled;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Str;
+use Observability\Laravel\Client;
+use Observability\Laravel\TraceContext;
+use Symfony\Component\HttpFoundation\Response;
+use Throwable;
+
+final class RequestWatcher
+{
+    /** @var list<array{sql: string, connection: string, duration_ms: float}> */
+    private array $queries = [];
+
+    private ?float $startedAt = null;
+
+    private ?string $traceId = null;
+
+    public function __construct(
+        private readonly Client $client,
+        private readonly TraceContext $traceContext,
+        private readonly CacheWatcher $cacheWatcher,
+    ) {}
+
+    public function register(): void
+    {
+        $this->startedAt = microtime(true);
+        $this->traceId = str_replace('-', '', (string) Str::uuid());
+        $this->traceContext->set($this->traceId);
+
+        DB::listen(function (QueryExecuted $event): void {
+            if (! (bool) config('observability.collectors.queries', true)) {
+                return;
+            }
+
+            $this->queries[] = [
+                'sql' => $event->sql,
+                'connection' => $event->connectionName,
+                'duration_ms' => (float) $event->time,
+            ];
+        });
+
+        Event::listen(RequestHandled::class, function (RequestHandled $event): void {
+            $this->flush($event->request, $event->response);
+        });
+    }
+
+    private function flush(Request $request, Response $response): void
+    {
+        $path = ltrim($request->path(), '/');
+
+        // Never instrument the platform ingest/config API — self-pointing
+        // endpoints would otherwise flush into themselves forever.
+        if (
+            str_starts_with($path, 'api/v1/config')
+            || str_starts_with($path, 'api/v1/ingest')
+            || str_starts_with($path, 'api/v1/deployments')
+        ) {
+            $this->traceContext->clear();
+
+            return;
+        }
+
+        if (
+            ! (bool) config('observability.collectors.http', true)
+            && $this->queries === []
+            && ! (bool) config('observability.collectors.cache', true)
+            && ! (bool) config('observability.collectors.middleware', true)
+        ) {
+            return;
+        }
+
+        $durationMs = (int) round(((microtime(true) - ($this->startedAt ?? microtime(true))) * 1000));
+        $events = [];
+
+        if ((bool) config('observability.collectors.http', true)) {
+            $events[] = [
+                'type' => 'http',
+                'occurred_at' => now()->toIso8601String(),
+                'trace_id' => $this->traceId,
+                'payload' => [
+                    'method' => $request->method(),
+                    'path' => '/'.ltrim($request->path(), '/'),
+                    'status_code' => $response->getStatusCode(),
+                    'duration_ms' => $durationMs,
+                    'memory_peak_bytes' => memory_get_peak_usage(true),
+                ],
+            ];
+        }
+
+        if ((bool) config('observability.collectors.middleware', true)) {
+            $middleware = $request->route()?->gatherMiddleware() ?? [];
+            foreach ($middleware as $name) {
+                if (! is_string($name) || $name === '') {
+                    continue;
+                }
+
+                $events[] = [
+                    'type' => 'span',
+                    'occurred_at' => now()->toIso8601String(),
+                    'trace_id' => $this->traceId,
+                    'payload' => [
+                        'name' => $name,
+                        'kind' => 'middleware',
+                        'duration_ms' => 0,
+                    ],
+                ];
+            }
+        }
+
+        if ((bool) config('observability.collectors.queries', true)) {
+            foreach ($this->queries as $query) {
+                $events[] = [
+                    'type' => 'query',
+                    'occurred_at' => now()->toIso8601String(),
+                    'trace_id' => $this->traceId,
+                    'payload' => [
+                        'sql' => $query['sql'],
+                        'connection' => $query['connection'],
+                        'duration_ms' => (int) round($query['duration_ms']),
+                    ],
+                ];
+            }
+        }
+
+        $events = [...$events, ...$this->cacheWatcher->drain()];
+
+        if ($events === []) {
+            $this->traceContext->clear();
+
+            return;
+        }
+
+        try {
+            $this->client->send($events, $this->traceId);
+        } catch (Throwable) {
+            // Monitoring must never break the host application.
+        } finally {
+            $this->traceContext->clear();
+        }
+    }
+}
