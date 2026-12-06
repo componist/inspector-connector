@@ -35,13 +35,14 @@ That writes `config/observability.php` into the host app.
 
 ## Configuration
 
-Required in the `.env` of the **monitored** app (not the platform, except when dogfooding):
+Copy the whole block into the `.env` of the **monitored** app (not the platform, except when dogfooding). Replace the endpoint and `obs_…` project key from the Inspector setup wizard. Canonical template: [`.env.example`](.env.example).
 
 ```env
 OBSERVABILITY_ENABLED=true
 OBSERVABILITY_ENDPOINT=https://your-platform.example/api/v1/ingest
 OBSERVABILITY_PROJECT_KEY=obs_...
 OBSERVABILITY_ENVIRONMENT=production
+OBSERVABILITY_REMOTE_CONFIG=true
 ```
 
 | Variable | Default | Meaning |
@@ -55,12 +56,14 @@ OBSERVABILITY_ENVIRONMENT=production
 | `OBSERVABILITY_REMOTE_CONFIG` | `true` | On boot, `GET /api/v1/config` and overlay local collector and sampling values. |
 | `OBSERVABILITY_REMOTE_CONFIG_CACHE` | `60` | Remote-config cache lifetime in seconds. |
 | `OBSERVABILITY_LOG_MIN_LEVEL` | `info` | Minimum level for the log collector (`debug` … `emergency`). |
+| `OBSERVABILITY_IGNORE_PATHS` | see Ignore section | Comma-separated HTTP path patterns to skip. |
+| `OBSERVABILITY_IGNORE_COMMANDS` | see Ignore section | Comma-separated Artisan command patterns to skip. |
 
 Nothing happens without a project key. Local apps that are not pointed at a platform do not try to send on every request.
 
 ### Dogfooding (the platform watches itself)
 
-When `OBSERVABILITY_ENDPOINT` points at the same app:
+When `OBSERVABILITY_ENDPOINT` points at the same app, copy this pair instead of the remote endpoint / remote-config lines above:
 
 ```env
 OBSERVABILITY_ENDPOINT="${APP_URL}/api/v1/ingest"
@@ -110,10 +113,50 @@ Per collector:
 - **External HTTP.** Method, URL, host, status, duration, `failed`. Connection failures set `error_message`. Calls to the SDK's own ingest and config URLs are dropped.
 - **Jobs.** Job name, queue, connection, status `processed` or `failed`, attempts. Failures include the exception message.
 - **Scheduler.** Task name (description, otherwise command), cron expression, status, duration. Failures include the exception message.
-- **Commands.** Command name, exit code, status `finished` (0) or `failed`, duration. Ignored: `schedule:run`, `schedule:finish`, `schedule:work`, `queue:work`, `queue:listen`, `horizon`, `horizon:work`, and `observability:test`.
+- **Commands.** Command name, exit code, status `finished` (0) or `failed`, duration. Ignored via `observability.ignore.commands` (defaults include `schedule:run`, `queue:work`, `horizon`, …).
 - **Logs.** Level, message (max 4000 characters), optional channel. The context key `exception` is removed. Context larger than 4000 bytes of JSON becomes `{ "_truncated": true }`.
 - **Cache.** Operation `hit`, `miss`, `write`, or `forget`, plus key and store. At most 100 events per request; further events are dropped. The buffer is sent with the HTTP request.
 - **Livewire.** Component class and phase `hydrate` or `dehydrate`. If Livewire is not installed, the watcher registers nothing.
+
+## Ignore paths & commands
+
+Drop noisy HTTP transactions and Artisan commands before they leave the host (health checks, Telescope, Horizon workers, …). Matching HTTP paths skip the whole request flush (`http` / `query` / `span` / `cache`). **Exceptions always still report** — there is no SDK switch to silence exception classes. To hide an error *group* in the UI, use the platform status **Ignored** on that group; that is unrelated to these path/command filters.
+
+| Env | Config key | Default |
+|---|---|---|
+| `OBSERVABILITY_IGNORE_PATHS` | `ignore.paths` | `up,health,health/*,_boost/*,telescope,telescope/*,horizon,horizon/*,livewire/*,_debugbar,_debugbar/*` |
+| `OBSERVABILITY_IGNORE_COMMANDS` | `ignore.commands` | `schedule:run,schedule:finish,schedule:work,queue:work,queue:listen,horizon,horizon:work,observability:test` |
+
+Patterns use Laravel `Str::is` wildcards (`*`, `?`). Leading `/` is optional (`/health` and `health` match the same). Remote config `ignore.paths` / `ignore.commands` is **unioned** with the local list (never replaces it). Platform ingest applies the same rules, so UI Quick-Ignore works even on older SDK builds that only send everything.
+
+### Local `.env` (host app)
+
+```env
+# Append or override — comma-separated, wildcards ok
+OBSERVABILITY_IGNORE_PATHS=up,health,health/*,_boost/*,telescope*,horizon*,livewire/*,_debugbar*,webhooks/stripe
+OBSERVABILITY_IGNORE_COMMANDS=schedule:run,queue:work,horizon,horizon:work,observability:test,app:heartbeat
+```
+
+Or after `vendor:publish --tag=observability-config`, edit `config/observability.php`:
+
+```php
+'ignore' => [
+    'paths' => ['health', 'health/*', 'webhooks/stripe', 'api/internal/*'],
+    'commands' => ['schedule:run', 'queue:work', 'horizon', 'app:heartbeat'],
+],
+```
+
+### Platform UI (no redeploy)
+
+In Inspector → project → Performance / Runtime / Sessions: click **Ignorieren** on a row, or edit the lists under **Settings → Erfassung**. The next remote-config fetch merges those patterns into the SDK. Ingest drops matching transactions server-side as a second gate.
+
+### What is *not* ignored
+
+| Still sent | Why |
+|---|---|
+| `exception` events | Noise filter is for request/command *transactions*, not stack traces |
+| Logs on ignored paths | Log watcher is independent of the HTTP flush skip |
+| Jobs / scheduler (unless the command name matches `ignore.commands`) | Job class names are not path patterns |
 
 ## Sampling
 
@@ -150,6 +193,7 @@ Response fields the SDK applies:
 
 - `collectors` — only the types marked `*` in the table above
 - `sampling` — rates clamped to 0–100
+- `ignore.paths` / `ignore.commands` — unioned with local ignore lists
 - `thresholds.slow_request_ms`, `slow_query_ms`, `slow_external_http_ms` — stored in local config; the platform marks slow events
 - `config_version`, `profile`, `capture_mode`
 

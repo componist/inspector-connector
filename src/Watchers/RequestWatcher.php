@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 use Observability\Laravel\Client;
+use Observability\Laravel\IgnoreMatcher;
 use Observability\Laravel\TraceContext;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
@@ -54,14 +55,17 @@ final class RequestWatcher
     private function flush(Request $request, Response $response): void
     {
         $path = ltrim($request->path(), '/');
+        $ignorePaths = config('observability.ignore.paths', []);
+        $patterns = is_array($ignorePaths) ? IgnoreMatcher::normalizeList($ignorePaths) : [];
 
-        // Never instrument the platform ingest/config API — self-pointing
-        // endpoints would otherwise flush into themselves forever.
-        if (
-            str_starts_with($path, 'api/v1/config')
-            || str_starts_with($path, 'api/v1/ingest')
-            || str_starts_with($path, 'api/v1/deployments')
-        ) {
+        // Built-in self-protection for platform APIs (also shipped via remote ignore).
+        $patterns = IgnoreMatcher::union($patterns, [
+            'api/v1/config*',
+            'api/v1/ingest*',
+            'api/v1/deployments*',
+        ]);
+
+        if (IgnoreMatcher::matches($path, $patterns)) {
             $this->traceContext->clear();
 
             return;

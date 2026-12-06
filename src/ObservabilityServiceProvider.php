@@ -179,8 +179,10 @@ class ObservabilityServiceProvider extends ServiceProvider
 
         $path = $this->app->make('request')->path();
 
-        return str_starts_with($path, 'api/v1/config')
-            || str_starts_with($path, 'api/v1/ingest')
-            || str_starts_with($path, 'api/v1/deployments');
+        return IgnoreMatcher::matches($path, [
+            'api/v1/config*',
+            'api/v1/ingest*',
+            'api/v1/deployments*',
+        ]);
     }
 }

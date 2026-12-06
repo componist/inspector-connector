@@ -6,6 +6,7 @@ use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Support\Facades\Event;
 use Observability\Laravel\Client;
+use Observability\Laravel\IgnoreMatcher;
 use Throwable;
 
 final class CommandWatcher
@@ -54,16 +55,23 @@ final class CommandWatcher
 
     private function shouldIgnore(string $command): bool
     {
-        return in_array($command, [
-            'schedule:run',
-            'schedule:finish',
-            'schedule:work',
-            'queue:work',
-            'queue:listen',
-            'horizon',
-            'horizon:work',
-            'observability:test',
-        ], true);
+        $configured = config('observability.ignore.commands', []);
+        $patterns = is_array($configured) ? IgnoreMatcher::normalizeList($configured) : [];
+
+        if ($patterns === []) {
+            $patterns = [
+                'schedule:run',
+                'schedule:finish',
+                'schedule:work',
+                'queue:work',
+                'queue:listen',
+                'horizon',
+                'horizon:work',
+                'observability:test',
+            ];
+        }
+
+        return IgnoreMatcher::matches($command, $patterns);
     }
 
     /**

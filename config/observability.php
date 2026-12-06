@@ -28,6 +28,20 @@ return [
         'livewire' => (bool) env('OBSERVABILITY_COLLECT_LIVEWIRE', true),
     ],
     'log_min_level' => env('OBSERVABILITY_LOG_MIN_LEVEL', 'info'),
+    // Noise filters (union with RemoteConfig ignore when available). Exceptions still report.
+    'ignore' => [
+        'paths' => array_values(array_filter(array_map(
+            static fn (string $path): string => trim($path),
+            explode(',', (string) env('OBSERVABILITY_IGNORE_PATHS', 'up,health,health/*,_boost/*,telescope,telescope/*,horizon,horizon/*,livewire/*,_debugbar,_debugbar/*')),
+        ))),
+        'commands' => array_values(array_filter(array_map(
+            static fn (string $command): string => trim($command),
+            explode(',', (string) env(
+                'OBSERVABILITY_IGNORE_COMMANDS',
+                'schedule:run,schedule:finish,schedule:work,queue:work,queue:listen,horizon,horizon:work,observability:test',
+            )),
+        ))),
+    ],
     // Platform event types; overridden by RemoteConfig when available.
     'sampling' => [
         'exception' => (int) env('OBSERVABILITY_SAMPLE_EXCEPTION', 100),

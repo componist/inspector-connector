@@ -1,6 +1,6 @@
 {
     "name": "componist/inspector-connector",
-    "description": "Laravel SDK for Inspector — exceptions, HTTP, SQL, jobs, and more.",
+    "description": "Laravel SDK for Inspector — exceptions, HTTP, SQL, jobs, ignore filters, remote config, and more.",
     "type": "library",
     "license": "MIT",
     "homepage": "https://github.com/componist/inspector-connector",

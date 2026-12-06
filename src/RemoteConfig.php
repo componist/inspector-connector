@@ -95,6 +95,20 @@ final class RemoteConfig
         if (isset($remote['capture_mode']) && is_string($remote['capture_mode'])) {
             config(['observability.remote_config.capture_mode' => $remote['capture_mode']]);
         }
+
+        $ignore = is_array($remote['ignore'] ?? null) ? $remote['ignore'] : [];
+        $localIgnore = is_array(config('observability.ignore')) ? config('observability.ignore') : [];
+        $localPaths = is_array($localIgnore['paths'] ?? null) ? $localIgnore['paths'] : [];
+        $localCommands = is_array($localIgnore['commands'] ?? null) ? $localIgnore['commands'] : [];
+        $remotePaths = is_array($ignore['paths'] ?? null) ? $ignore['paths'] : [];
+        $remoteCommands = is_array($ignore['commands'] ?? null) ? $ignore['commands'] : [];
+
+        config([
+            'observability.ignore' => [
+                'paths' => IgnoreMatcher::union($localPaths, $remotePaths),
+                'commands' => IgnoreMatcher::union($localCommands, $remoteCommands),
+            ],
+        ]);
     }
 
     /**
