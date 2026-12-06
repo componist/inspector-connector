@@ -67,7 +67,33 @@ class ObservabilityServiceProvider extends ServiceProvider
 
         $this->app->singleton(TraceContext::class);
         $this->app->singleton(Observability::class);
-        $this->app->singleton(ExceptionReporter::class);
+
+        $this->app->singleton(CodeContextReader::class, function (Application $app): CodeContextReader {
+            $raw = $app->make('config')->get('observability.exceptions');
+            $exceptions = is_array($raw) ? $raw : [];
+            $radius = $exceptions['source_context_radius'] ?? CodeContextReader::DEFAULT_RADIUS;
+
+            return new CodeContextReader(
+                defaultRadius: is_int($radius) ? max(0, $radius) : CodeContextReader::DEFAULT_RADIUS,
+            );
+        });
+
+        $this->app->singleton(ExceptionReporter::class, function (Application $app): ExceptionReporter {
+            $raw = $app->make('config')->get('observability.exceptions');
+            $exceptions = is_array($raw) ? $raw : [];
+            $enabled = $exceptions['source_context'] ?? true;
+            $maxContext = $exceptions['source_context_max_frames'] ?? ExceptionReporter::MAX_CONTEXT_FRAMES;
+            $maxStack = $exceptions['max_stack_frames'] ?? ExceptionReporter::MAX_STACK_FRAMES;
+
+            return new ExceptionReporter(
+                $app->make(Client::class),
+                $app->make(CodeContextReader::class),
+                sourceContextEnabled: is_bool($enabled) ? $enabled : (bool) $enabled,
+                maxContextFrames: is_int($maxContext) ? $maxContext : ExceptionReporter::MAX_CONTEXT_FRAMES,
+                maxStackFrames: is_int($maxStack) ? $maxStack : ExceptionReporter::MAX_STACK_FRAMES,
+            );
+        });
+
         $this->app->singleton(CacheWatcher::class);
         $this->app->singleton(RequestWatcher::class);
         $this->app->singleton(HttpClientWatcher::class);
@@ -127,7 +153,11 @@ class ObservabilityServiceProvider extends ServiceProvider
 
         if ((bool) config('observability.collectors.exceptions', true)) {
             $this->app->make(ExceptionHandler::class)->reportable(function (Throwable $throwable): void {
-                $this->app->make(ExceptionReporter::class)->report($throwable);
+                try {
+                    $this->app->make(ExceptionReporter::class)->report($throwable);
+                } catch (Throwable) {
+                    // Exception reporting must never break the host handler chain.
+                }
             });
         }
 

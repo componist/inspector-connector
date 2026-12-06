@@ -5,9 +5,10 @@ namespace Observability\Laravel;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Str;
+use Observability\Laravel\Contracts\TelemetryTransport;
 use Throwable;
 
-final class Client
+final class Client implements TelemetryTransport
 {
     /** @var list<array<string, mixed>> */
     private array $buffer = [];

@@ -58,6 +58,10 @@ OBSERVABILITY_REMOTE_CONFIG=true
 | `OBSERVABILITY_LOG_MIN_LEVEL` | `info` | Minimum level for the log collector (`debug` … `emergency`). |
 | `OBSERVABILITY_IGNORE_PATHS` | see Ignore section | Comma-separated HTTP path patterns to skip. |
 | `OBSERVABILITY_IGNORE_COMMANDS` | see Ignore section | Comma-separated Artisan command patterns to skip. |
+| `OBSERVABILITY_EXCEPTION_SOURCE_CONTEXT` | `true` | Attach Flare-style code snippets on exception frames. |
+| `OBSERVABILITY_EXCEPTION_SOURCE_RADIUS` | `5` | Lines before/after the failing line. |
+| `OBSERVABILITY_EXCEPTION_SOURCE_MAX_FRAMES` | `8` | Max frames that include source context (payload budget). |
+| `OBSERVABILITY_EXCEPTION_MAX_STACK_FRAMES` | `60` | Cap on stacktrace length. |
 
 Nothing happens without a project key. Local apps that are not pointed at a platform do not try to send on every request.
 
@@ -107,7 +111,7 @@ Watchers register on boot once the SDK is enabled and a project key is set. Each
 
 Per collector:
 
-- **Exceptions.** Class, message, file, line, and stack. The first frame is the throw site. Argument values from the trace are not sent.
+- **Exceptions.** Class, message, file, line, code, stack, and optional `previous` chain. The first frame is the throw site. **Source context** (`pre_context`, `context_line`, `post_context`) is attached to readable **application** frames (not `vendor/` / `node_modules/`), typically ±5 lines, max 8 frames, lines capped at 240 characters. If the throw site is in vendor (e.g. `QueryException`) but app frames exist, those app frames get the snippets; if nothing else qualifies, the throw site is used as a last resort. Argument values from the trace are not sent. Toggle via `OBSERVABILITY_EXCEPTION_SOURCE_CONTEXT`.
 - **HTTP.** Method, path, status, duration in milliseconds, peak memory. The platform marks slow requests; the SDK does not.
 - **SQL.** SQL text, connection name, duration. Bindings are not sent.
 - **External HTTP.** Method, URL, host, status, duration, `failed`. Connection failures set `error_message`. Calls to the SDK's own ingest and config URLs are dropped.

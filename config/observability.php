@@ -27,6 +27,16 @@ return [
         'middleware' => (bool) env('OBSERVABILITY_COLLECT_MIDDLEWARE', true),
         'livewire' => (bool) env('OBSERVABILITY_COLLECT_LIVEWIRE', true),
     ],
+    /*
+     | Exception source context (Flare-style snippets on stack frames).
+     | Attaches pre_context / context_line / post_context for app frames.
+     */
+    'exceptions' => [
+        'source_context' => (bool) env('OBSERVABILITY_EXCEPTION_SOURCE_CONTEXT', true),
+        'source_context_radius' => (int) env('OBSERVABILITY_EXCEPTION_SOURCE_RADIUS', 5),
+        'source_context_max_frames' => (int) env('OBSERVABILITY_EXCEPTION_SOURCE_MAX_FRAMES', 8),
+        'max_stack_frames' => (int) env('OBSERVABILITY_EXCEPTION_MAX_STACK_FRAMES', 60),
+    ],
     'log_min_level' => env('OBSERVABILITY_LOG_MIN_LEVEL', 'info'),
     // Noise filters (union with RemoteConfig ignore when available). Exceptions still report.
     'ignore' => [
