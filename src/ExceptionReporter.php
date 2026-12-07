@@ -2,6 +2,8 @@
 
 namespace Observability\Laravel;
 
+use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Support\Facades\Auth;
 use Observability\Laravel\Contracts\TelemetryTransport;
 use Observability\Laravel\Support\FramePathClassifier;
 use Throwable;
@@ -43,14 +45,14 @@ final class ExceptionReporter
         $this->maxStackFrames = max(1, $maxStackFrames);
     }
 
-    public function report(Throwable $throwable): void
+    public function report(Throwable $throwable, bool $handled = false): void
     {
         try {
             $this->client->send([
                 [
                     'type' => 'exception',
                     'occurred_at' => now()->toIso8601String(),
-                    'payload' => $this->payload($throwable),
+                    'payload' => $this->payload($throwable, $handled),
                 ],
             ]);
         } catch (Throwable) {
@@ -61,7 +63,7 @@ final class ExceptionReporter
     /**
      * @return array<string, mixed>
      */
-    public function payload(Throwable $throwable): array
+    public function payload(Throwable $throwable, bool $handled = false): array
     {
         $payload = [
             'class' => $throwable::class,
@@ -70,7 +72,22 @@ final class ExceptionReporter
             'line' => $throwable->getLine(),
             'code' => $throwable->getCode(),
             'stacktrace' => $this->framesFor($throwable),
+            'handled' => $handled,
+            'php_version' => PHP_VERSION,
+            'hostname' => gethostname() ?: null,
         ];
+
+        $laravelVersion = $this->laravelVersion();
+
+        if ($laravelVersion !== null) {
+            $payload['laravel_version'] = $laravelVersion;
+        }
+
+        $userKey = $this->resolveUserKey();
+
+        if ($userKey !== null) {
+            $payload['user_key'] = $userKey;
+        }
 
         $previous = $this->serializePrevious($throwable->getPrevious(), depth: 1);
 
@@ -79,6 +96,59 @@ final class ExceptionReporter
         }
 
         return $payload;
+    }
+
+    /**
+     * Resolve the host Laravel version when the framework is booted. Returns
+     * null outside a Laravel context so the SDK stays framework-agnostic.
+     */
+    private function laravelVersion(): ?string
+    {
+        try {
+            if (! function_exists('app')) {
+                return null;
+            }
+
+            $app = app();
+
+            if (! $app instanceof Application) {
+                return null;
+            }
+
+            $version = $app->version();
+
+            return is_string($version) && $version !== '' ? $version : null;
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * Privacy-first user attribution: a one-way sha256 of the authenticated
+     * user id. Never exposes the raw id, email or any PII, and omits the key
+     * entirely for guests or when the Auth facade is unavailable.
+     */
+    private function resolveUserKey(): ?string
+    {
+        try {
+            if (! class_exists(Auth::class)) {
+                return null;
+            }
+
+            if (! Auth::check()) {
+                return null;
+            }
+
+            $id = Auth::id();
+
+            if ($id === null || $id === '') {
+                return null;
+            }
+
+            return hash('sha256', (string) $id);
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     /**

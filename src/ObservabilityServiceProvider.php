@@ -154,7 +154,8 @@ class ObservabilityServiceProvider extends ServiceProvider
         if ((bool) config('observability.collectors.exceptions', true)) {
             $this->app->make(ExceptionHandler::class)->reportable(function (Throwable $throwable): void {
                 try {
-                    $this->app->make(ExceptionReporter::class)->report($throwable);
+                    // Reportable path: exceptions reached the handler unhandled.
+                    $this->app->make(ExceptionReporter::class)->report($throwable, handled: false);
                 } catch (Throwable) {
                     // Exception reporting must never break the host handler chain.
                 }
