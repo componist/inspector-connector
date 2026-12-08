@@ -22,7 +22,21 @@ final class JobWatcher
     public function register(): void
     {
         Event::listen(JobProcessing::class, function (JobProcessing $event): void {
-            $this->startedAt[$this->jobKey($event->job)] = microtime(true);
+            $key = $this->jobKey($event->job);
+            $this->startedAt[$key] = microtime(true);
+
+            $this->send([
+                'type' => 'job',
+                'occurred_at' => now()->toIso8601String(),
+                'payload' => [
+                    'job_uuid' => $this->nullableJobUuid($event->job),
+                    'job_name' => $event->job->resolveName(),
+                    'queue' => $event->job->getQueue(),
+                    'connection' => $event->connectionName,
+                    'status' => 'processing',
+                    'attempts' => $event->job->attempts(),
+                ],
+            ]);
         });
 
         Event::listen(JobProcessed::class, function (JobProcessed $event): void {
@@ -30,6 +44,7 @@ final class JobWatcher
                 'type' => 'job',
                 'occurred_at' => now()->toIso8601String(),
                 'payload' => [
+                    'job_uuid' => $this->nullableJobUuid($event->job),
                     'job_name' => $event->job->resolveName(),
                     'queue' => $event->job->getQueue(),
                     'connection' => $event->connectionName,
@@ -45,6 +60,7 @@ final class JobWatcher
                 'type' => 'job',
                 'occurred_at' => now()->toIso8601String(),
                 'payload' => [
+                    'job_uuid' => $this->nullableJobUuid($event->job),
                     'job_name' => $event->job->resolveName(),
                     'queue' => $event->job->getQueue(),
                     'connection' => $event->connectionName,
@@ -57,10 +73,17 @@ final class JobWatcher
         });
     }
 
-    private function jobKey(Job $job): string
+    private function nullableJobUuid(Job $job): ?string
     {
         $uuid = $job->uuid();
-        if (is_string($uuid) && $uuid !== '') {
+
+        return is_string($uuid) && $uuid !== '' ? $uuid : null;
+    }
+
+    private function jobKey(Job $job): string
+    {
+        $uuid = $this->nullableJobUuid($job);
+        if ($uuid !== null) {
             return $uuid;
         }
 
