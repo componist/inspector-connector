@@ -2,20 +2,29 @@
 
 namespace Observability\Laravel\Watchers;
 
+use Illuminate\Contracts\Queue\Job;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
+use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Support\Facades\Event;
 use Observability\Laravel\Client;
 use Throwable;
 
 final class JobWatcher
 {
+    /** @var array<string, float> */
+    private array $startedAt = [];
+
     public function __construct(
         private readonly Client $client,
     ) {}
 
     public function register(): void
     {
+        Event::listen(JobProcessing::class, function (JobProcessing $event): void {
+            $this->startedAt[$this->jobKey($event->job)] = microtime(true);
+        });
+
         Event::listen(JobProcessed::class, function (JobProcessed $event): void {
             $this->send([
                 'type' => 'job',
@@ -26,6 +35,7 @@ final class JobWatcher
                     'connection' => $event->connectionName,
                     'status' => 'processed',
                     'attempts' => $event->job->attempts(),
+                    'duration_ms' => $this->resolveDurationMs($event->job, $event->duration ?? null),
                 ],
             ]);
         });
@@ -40,10 +50,47 @@ final class JobWatcher
                     'connection' => $event->connectionName,
                     'status' => 'failed',
                     'attempts' => $event->job->attempts(),
+                    'duration_ms' => $this->resolveDurationMs($event->job),
                     'exception_message' => $event->exception->getMessage(),
                 ],
             ]);
         });
+    }
+
+    private function jobKey(Job $job): string
+    {
+        $uuid = $job->uuid();
+        if (is_string($uuid) && $uuid !== '') {
+            return $uuid;
+        }
+
+        $jobId = $job->getJobId();
+        if (is_string($jobId) && $jobId !== '') {
+            return $jobId;
+        }
+
+        if (is_int($jobId) || is_float($jobId)) {
+            return (string) $jobId;
+        }
+
+        return 'obj-'.spl_object_id($job);
+    }
+
+    private function resolveDurationMs(Job $job, mixed $eventDuration = null): ?int
+    {
+        $key = $this->jobKey($job);
+        $started = $this->startedAt[$key] ?? null;
+        unset($this->startedAt[$key]);
+
+        if (is_int($eventDuration) || is_float($eventDuration)) {
+            return max(0, (int) round($eventDuration));
+        }
+
+        if ($started === null) {
+            return null;
+        }
+
+        return max(0, (int) round((microtime(true) - $started) * 1000));
     }
 
     /**
