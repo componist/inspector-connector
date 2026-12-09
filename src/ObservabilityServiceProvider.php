@@ -10,6 +10,7 @@ use Illuminate\Support\ServiceProvider;
 use Observability\Laravel\Console\TestConnectionCommand;
 use Observability\Laravel\Watchers\CacheWatcher;
 use Observability\Laravel\Watchers\CommandWatcher;
+use Observability\Laravel\Watchers\HostMetricsWatcher;
 use Observability\Laravel\Watchers\HttpClientWatcher;
 use Observability\Laravel\Watchers\JobWatcher;
 use Observability\Laravel\Watchers\LivewireWatcher;
@@ -111,6 +112,7 @@ class ObservabilityServiceProvider extends ServiceProvider
         $this->app->singleton(MailWatcher::class);
         $this->app->singleton(NotificationWatcher::class);
         $this->app->singleton(LivewireWatcher::class);
+        $this->app->singleton(HostMetricsWatcher::class);
     }
 
     public function boot(): void
@@ -221,6 +223,10 @@ class ObservabilityServiceProvider extends ServiceProvider
 
         if ((bool) config('observability.collectors.livewire', true)) {
             $this->app->make(LivewireWatcher::class)->register();
+        }
+
+        if ((bool) config('observability.collectors.host', true)) {
+            $this->app->make(HostMetricsWatcher::class)->register();
         }
     }
 

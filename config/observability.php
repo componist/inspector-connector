@@ -59,6 +59,11 @@ return [
         'middleware' => (bool) env('OBSERVABILITY_COLLECT_MIDDLEWARE', true),
         'livewire' => (bool) env('OBSERVABILITY_COLLECT_LIVEWIRE', true),
         'views' => (bool) env('OBSERVABILITY_COLLECT_VIEWS', true),
+        'host' => (bool) env('OBSERVABILITY_COLLECT_HOST', true),
+    ],
+    'host' => [
+        'php_fpm_status_url' => env('OBSERVABILITY_PHP_FPM_STATUS_URL'),
+        'nginx_status_url' => env('OBSERVABILITY_NGINX_STATUS_URL'),
     ],
     /*
      | Exception source context (Flare-style snippets on stack frames).
@@ -110,6 +115,9 @@ return [
         'span' => (int) env('OBSERVABILITY_SAMPLE_SPAN', 100),
         'view' => (int) env('OBSERVABILITY_SAMPLE_VIEW', 100),
         'custom' => (int) env('OBSERVABILITY_SAMPLE_CUSTOM', 100),
+        'host' => (int) env('OBSERVABILITY_SAMPLE_HOST', 100),
+        'host_service' => (int) env('OBSERVABILITY_SAMPLE_HOST_SERVICE', 100),
+        'backup' => (int) env('OBSERVABILITY_SAMPLE_BACKUP', 100),
         'routes' => $decodeSampleMap(env('OBSERVABILITY_SAMPLE_ROUTES', '{}')),
         'commands' => $decodeSampleMap(env('OBSERVABILITY_SAMPLE_COMMANDS', '{}')),
     ],

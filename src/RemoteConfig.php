@@ -26,6 +26,8 @@ final class RemoteConfig
         'notification' => 'notification',
         'livewire' => 'livewire',
         'middleware' => 'middleware',
+        'host' => 'host',
+        'host_service' => 'host',
     ];
 
     public function __construct(
