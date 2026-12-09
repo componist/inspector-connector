@@ -166,11 +166,20 @@ In Inspector → project → Performance / Runtime / Sessions: click **Ignoriere
 
 Before send, the SDK decides per event whether to keep it. Rates are `0`–`100`. `100` keeps everything, `0` drops the type. In between the decision is deterministic: `sha256(projectKey|type|traceId)` (an idempotency seed when there is no trace). The same trace is kept or dropped as a whole.
 
+**Exceptions always send** (`DAT-031`): `exception` events bypass the sample rate. `ExceptionReporter` also sets `force_sample` on the active trace so sibling request context is flushed even when the parent HTTP rate would drop it.
+
+**Route / command overrides** (`DAT-030`): nested maps `sampling.routes` / `sampling.commands` (pattern → rate) override the type rate for matching HTTP paths or Artisan command names. Local JSON env:
+
+```env
+OBSERVABILITY_SAMPLE_ROUTES={"api/admin*":100,"webhooks/*":10}
+OBSERVABILITY_SAMPLE_COMMANDS={"app:sync*":100}
+```
+
 Defaults in `config/observability.php`:
 
 | Type | Env | Default |
 |---|---|---|
-| `exception` | `OBSERVABILITY_SAMPLE_EXCEPTION` | 100 |
+| `exception` | `OBSERVABILITY_SAMPLE_EXCEPTION` | 100 (always kept) |
 | `http` | `OBSERVABILITY_SAMPLE_HTTP` | 100 |
 | `query` | `OBSERVABILITY_SAMPLE_QUERY` | 100 |
 | `external_http` | `OBSERVABILITY_SAMPLE_EXTERNAL_HTTP` | 100 |
@@ -182,8 +191,9 @@ Defaults in `config/observability.php`:
 | `span` | `OBSERVABILITY_SAMPLE_SPAN` | 100 |
 | `custom` | `OBSERVABILITY_SAMPLE_CUSTOM` | 100 |
 
-Remote config overwrites these rates when the platform sends them. Unknown types with no entry are kept (rate 100). The platform filters again at ingest.
+Remote config overwrites these rates (and optional `routes` / `commands` maps) when the platform sends them. Unknown types with no entry are kept (rate 100). The platform filters again at ingest.
 
+**Vendor cache keys** (`DAT-032`): `ignore.cache_keys` (default `illuminate:*`, `pulse:*`, `horizon*`, …) are dropped in `CacheWatcher` before buffering.
 ## Remote config
 
 On boot, when `OBSERVABILITY_REMOTE_CONFIG=true` and a project key is set:
@@ -196,8 +206,8 @@ Authorization: Bearer obs_...
 Response fields the SDK applies:
 
 - `collectors` — only the types marked `*` in the table above
-- `sampling` — rates clamped to 0–100
-- `ignore.paths` / `ignore.commands` — unioned with local ignore lists
+- `sampling` — rates clamped to 0–100; optional `routes` / `commands` pattern maps
+- `ignore.paths` / `ignore.commands` / `ignore.cache_keys` — unioned with local ignore lists
 - `thresholds.slow_request_ms`, `slow_query_ms`, `slow_external_http_ms` — stored in local config; the platform marks slow events
 - `config_version`, `profile`, `capture_mode`
 

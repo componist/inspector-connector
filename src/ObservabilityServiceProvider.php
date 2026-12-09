@@ -14,8 +14,11 @@ use Observability\Laravel\Watchers\HttpClientWatcher;
 use Observability\Laravel\Watchers\JobWatcher;
 use Observability\Laravel\Watchers\LivewireWatcher;
 use Observability\Laravel\Watchers\LogWatcher;
+use Observability\Laravel\Watchers\MailWatcher;
+use Observability\Laravel\Watchers\NotificationWatcher;
 use Observability\Laravel\Watchers\RequestWatcher;
 use Observability\Laravel\Watchers\ScheduleWatcher;
+use Observability\Laravel\Watchers\ViewWatcher;
 use Throwable;
 
 class ObservabilityServiceProvider extends ServiceProvider
@@ -23,6 +26,8 @@ class ObservabilityServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->mergeConfigFrom(__DIR__.'/../config/observability.php', 'observability');
+
+        $this->app->singleton(TraceContext::class);
 
         $this->app->singleton(Client::class, function (Application $app): Client {
             $raw = $app->make('config')->get('observability');
@@ -41,6 +46,7 @@ class ObservabilityServiceProvider extends ServiceProvider
                 // Console/queue workers have no HTTP response cycle; flush per send.
                 // Web requests buffer until process terminating for non-blocking responses.
                 $app->runningInConsole(),
+                $app->make(TraceContext::class),
             );
         });
 
@@ -65,7 +71,6 @@ class ObservabilityServiceProvider extends ServiceProvider
             );
         });
 
-        $this->app->singleton(TraceContext::class);
         $this->app->singleton(Observability::class);
 
         $this->app->singleton(CodeContextReader::class, function (Application $app): CodeContextReader {
@@ -91,16 +96,20 @@ class ObservabilityServiceProvider extends ServiceProvider
                 sourceContextEnabled: is_bool($enabled) ? $enabled : (bool) $enabled,
                 maxContextFrames: is_int($maxContext) ? $maxContext : ExceptionReporter::MAX_CONTEXT_FRAMES,
                 maxStackFrames: is_int($maxStack) ? $maxStack : ExceptionReporter::MAX_STACK_FRAMES,
+                traceContext: $app->make(TraceContext::class),
             );
         });
 
         $this->app->singleton(CacheWatcher::class);
+        $this->app->singleton(ViewWatcher::class);
         $this->app->singleton(RequestWatcher::class);
         $this->app->singleton(HttpClientWatcher::class);
         $this->app->singleton(JobWatcher::class);
         $this->app->singleton(ScheduleWatcher::class);
         $this->app->singleton(CommandWatcher::class);
         $this->app->singleton(LogWatcher::class);
+        $this->app->singleton(MailWatcher::class);
+        $this->app->singleton(NotificationWatcher::class);
         $this->app->singleton(LivewireWatcher::class);
     }
 
@@ -166,11 +175,16 @@ class ObservabilityServiceProvider extends ServiceProvider
             $this->app->make(CacheWatcher::class)->register();
         }
 
+        if ((bool) config('observability.collectors.views', true)) {
+            $this->app->make(ViewWatcher::class)->register();
+        }
+
         if (
             (bool) config('observability.collectors.http', true)
             || (bool) config('observability.collectors.queries', true)
             || (bool) config('observability.collectors.cache', true)
             || (bool) config('observability.collectors.middleware', true)
+            || (bool) config('observability.collectors.views', true)
         ) {
             if (! $this->app->runningInConsole()) {
                 $this->app->make(RequestWatcher::class)->register();
@@ -195,6 +209,14 @@ class ObservabilityServiceProvider extends ServiceProvider
 
         if ((bool) config('observability.collectors.logs', true)) {
             $this->app->make(LogWatcher::class)->register();
+        }
+
+        if ((bool) config('observability.collectors.mail', true)) {
+            $this->app->make(MailWatcher::class)->register();
+        }
+
+        if ((bool) config('observability.collectors.notification', true)) {
+            $this->app->make(NotificationWatcher::class)->register();
         }
 
         if ((bool) config('observability.collectors.livewire', true)) {

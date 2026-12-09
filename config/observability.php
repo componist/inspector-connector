@@ -1,5 +1,35 @@
 <?php
 
+$decodeSampleMap = static function (mixed $raw): array {
+    if (! is_string($raw) || trim($raw) === '') {
+        return [];
+    }
+
+    $decoded = json_decode($raw, true);
+
+    if (! is_array($decoded)) {
+        return [];
+    }
+
+    $normalized = [];
+
+    foreach ($decoded as $pattern => $rate) {
+        if (! is_string($pattern) || ! is_numeric($rate)) {
+            continue;
+        }
+
+        $pattern = trim($pattern);
+
+        if ($pattern === '') {
+            continue;
+        }
+
+        $normalized[$pattern] = max(0, min(100, (int) $rate));
+    }
+
+    return $normalized;
+};
+
 return [
     'enabled' => env('OBSERVABILITY_ENABLED', true),
     'endpoint' => env('OBSERVABILITY_ENDPOINT', 'http://localhost/api/v1/ingest'),
@@ -24,8 +54,11 @@ return [
         'commands' => (bool) env('OBSERVABILITY_COLLECT_COMMANDS', true),
         'logs' => (bool) env('OBSERVABILITY_COLLECT_LOGS', true),
         'cache' => (bool) env('OBSERVABILITY_COLLECT_CACHE', true),
+        'mail' => (bool) env('OBSERVABILITY_COLLECT_MAIL', true),
+        'notification' => (bool) env('OBSERVABILITY_COLLECT_NOTIFICATION', true),
         'middleware' => (bool) env('OBSERVABILITY_COLLECT_MIDDLEWARE', true),
         'livewire' => (bool) env('OBSERVABILITY_COLLECT_LIVEWIRE', true),
+        'views' => (bool) env('OBSERVABILITY_COLLECT_VIEWS', true),
     ],
     /*
      | Exception source context (Flare-style snippets on stack frames).
@@ -51,8 +84,17 @@ return [
                 'schedule:run,schedule:finish,schedule:work,queue:work,queue:listen,horizon,horizon:work,observability:test',
             )),
         ))),
+        // DAT-032: framework / first-party cache key noise.
+        'cache_keys' => array_values(array_filter(array_map(
+            static fn (string $key): string => trim($key),
+            explode(',', (string) env(
+                'OBSERVABILITY_IGNORE_CACHE_KEYS',
+                'illuminate:*,framework/*,framework:*,laravel:*,pulse:*,nightwatch*,nightwatch:*,horizon*,horizon:*,telescope:*,livewire:*,filament:*,boost:*,observability:*,inspector:*',
+            )),
+        ))),
     ],
     // Platform event types; overridden by RemoteConfig when available.
+    // Nested maps sampling.routes / sampling.commands (DAT-030).
     'sampling' => [
         'exception' => (int) env('OBSERVABILITY_SAMPLE_EXCEPTION', 100),
         'http' => (int) env('OBSERVABILITY_SAMPLE_HTTP', 100),
@@ -63,7 +105,12 @@ return [
         'command' => (int) env('OBSERVABILITY_SAMPLE_COMMAND', 100),
         'log' => (int) env('OBSERVABILITY_SAMPLE_LOG', 25),
         'cache' => (int) env('OBSERVABILITY_SAMPLE_CACHE', 50),
+        'mail' => (int) env('OBSERVABILITY_SAMPLE_MAIL', 100),
+        'notification' => (int) env('OBSERVABILITY_SAMPLE_NOTIFICATION', 100),
         'span' => (int) env('OBSERVABILITY_SAMPLE_SPAN', 100),
+        'view' => (int) env('OBSERVABILITY_SAMPLE_VIEW', 100),
         'custom' => (int) env('OBSERVABILITY_SAMPLE_CUSTOM', 100),
+        'routes' => $decodeSampleMap(env('OBSERVABILITY_SAMPLE_ROUTES', '{}')),
+        'commands' => $decodeSampleMap(env('OBSERVABILITY_SAMPLE_COMMANDS', '{}')),
     ],
 ];

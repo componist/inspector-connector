@@ -15,11 +15,17 @@ final class RemoteConfig
         'exception' => 'exceptions',
         'http' => 'http',
         'query' => 'queries',
+        'view' => 'views',
         'external_http' => 'external_http',
         'job' => 'jobs',
         'scheduler' => 'scheduler',
         'command' => 'commands',
         'log' => 'logs',
+        'cache' => 'cache',
+        'mail' => 'mail',
+        'notification' => 'notification',
+        'livewire' => 'livewire',
+        'middleware' => 'middleware',
     ];
 
     public function __construct(
@@ -63,7 +69,22 @@ final class RemoteConfig
         $mergedSampling = is_array(config('observability.sampling')) ? config('observability.sampling') : [];
 
         foreach ($sampling as $type => $rate) {
-            if (is_string($type) && is_numeric($rate)) {
+            if (! is_string($type)) {
+                continue;
+            }
+
+            if ($type === 'routes' || $type === 'commands') {
+                if (is_array($rate)) {
+                    $mergedSampling[$type] = $this->normalizePatternRates(
+                        is_array($mergedSampling[$type] ?? null) ? $mergedSampling[$type] : [],
+                        $rate,
+                    );
+                }
+
+                continue;
+            }
+
+            if (is_numeric($rate)) {
                 $mergedSampling[$type] = max(0, min(100, (int) $rate));
             }
         }
@@ -100,15 +121,50 @@ final class RemoteConfig
         $localIgnore = is_array(config('observability.ignore')) ? config('observability.ignore') : [];
         $localPaths = is_array($localIgnore['paths'] ?? null) ? $localIgnore['paths'] : [];
         $localCommands = is_array($localIgnore['commands'] ?? null) ? $localIgnore['commands'] : [];
+        $localCacheKeys = is_array($localIgnore['cache_keys'] ?? null) ? $localIgnore['cache_keys'] : [];
         $remotePaths = is_array($ignore['paths'] ?? null) ? $ignore['paths'] : [];
         $remoteCommands = is_array($ignore['commands'] ?? null) ? $ignore['commands'] : [];
+        $remoteCacheKeys = is_array($ignore['cache_keys'] ?? null) ? $ignore['cache_keys'] : [];
 
         config([
             'observability.ignore' => [
                 'paths' => IgnoreMatcher::union($localPaths, $remotePaths),
                 'commands' => IgnoreMatcher::union($localCommands, $remoteCommands),
+                'cache_keys' => IgnoreMatcher::union($localCacheKeys, $remoteCacheKeys),
             ],
         ]);
+    }
+
+    /**
+     * @param  array<mixed, mixed>  $local
+     * @param  array<mixed, mixed>  $remote
+     * @return array<string, int>
+     */
+    private function normalizePatternRates(array $local, array $remote): array
+    {
+        $merged = [];
+
+        foreach ([$local, $remote] as $group) {
+            foreach ($group as $pattern => $rate) {
+                if (! is_string($pattern) || (! is_int($rate) && ! is_string($rate) && ! is_float($rate))) {
+                    continue;
+                }
+
+                if (! is_numeric($rate)) {
+                    continue;
+                }
+
+                $pattern = trim($pattern);
+
+                if ($pattern === '') {
+                    continue;
+                }
+
+                $merged[$pattern] = max(0, min(100, (int) $rate));
+            }
+        }
+
+        return $merged;
     }
 
     /**

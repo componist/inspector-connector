@@ -24,6 +24,7 @@ final class Client implements TelemetryTransport
         private readonly string $environment,
         private readonly float $timeout,
         private readonly bool $flushEagerly = false,
+        private readonly ?TraceContext $traceContext = null,
     ) {}
 
     /**
@@ -235,16 +236,39 @@ final class Client implements TelemetryTransport
         $sampling = config('observability.sampling');
         $rates = is_array($sampling) ? $sampling : [];
         $normalized = [];
+        $routeRates = [];
+        $commandRates = [];
 
         foreach ($rates as $type => $rate) {
-            if (! is_string($type) || (! is_int($rate) && ! is_string($rate))) {
+            if (! is_string($type)) {
+                continue;
+            }
+
+            if ($type === 'routes' && is_array($rate)) {
+                $routeRates = $this->normalizePatternRates($rate);
+
+                continue;
+            }
+
+            if ($type === 'commands' && is_array($rate)) {
+                $commandRates = $this->normalizePatternRates($rate);
+
+                continue;
+            }
+
+            if (! is_int($rate) && ! is_string($rate)) {
+                continue;
+            }
+
+            if (! is_numeric($rate)) {
                 continue;
             }
 
             $normalized[$type] = (int) $rate;
         }
 
-        $sampler = new Sampler($this->projectKey, $normalized);
+        $sampler = new Sampler($this->projectKey, $normalized, $routeRates, $commandRates);
+        $forceTrace = $this->traceContext?->shouldForceSample() === true;
         $kept = [];
 
         foreach ($events as $index => $event) {
@@ -252,12 +276,58 @@ final class Client implements TelemetryTransport
             $traceId = isset($event['trace_id']) && is_string($event['trace_id'])
                 ? $event['trace_id']
                 : null;
+            $payload = isset($event['payload']) && is_array($event['payload']) ? $event['payload'] : [];
+            $route = isset($payload['path']) && is_string($payload['path']) ? $payload['path'] : null;
+            $command = isset($payload['command']) && is_string($payload['command']) ? $payload['command'] : null;
+            $forceSample = $forceTrace
+                || (bool) ($event['force_sample'] ?? false)
+                || $type === 'exception';
 
-            if ($type === '' || $sampler->shouldKeep($type, $traceId, $idempotencyKey.':'.$index)) {
+            if ($type === '' || $sampler->shouldKeep(
+                $type,
+                $traceId,
+                $idempotencyKey.':'.$index,
+                $route,
+                $command,
+                $forceSample,
+            )) {
+                if ($forceSample && $type !== '') {
+                    $event['force_sample'] = true;
+                }
+
                 $kept[] = $event;
             }
         }
 
         return $kept;
+    }
+
+    /**
+     * @param  array<mixed, mixed>  $raw
+     * @return array<string, int>
+     */
+    private function normalizePatternRates(array $raw): array
+    {
+        $normalized = [];
+
+        foreach ($raw as $pattern => $rate) {
+            if (! is_string($pattern) || (! is_int($rate) && ! is_string($rate) && ! is_float($rate))) {
+                continue;
+            }
+
+            if (! is_numeric($rate)) {
+                continue;
+            }
+
+            $pattern = trim($pattern);
+
+            if ($pattern === '') {
+                continue;
+            }
+
+            $normalized[$pattern] = max(0, min(100, (int) $rate));
+        }
+
+        return $normalized;
     }
 }

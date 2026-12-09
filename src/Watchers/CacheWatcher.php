@@ -2,12 +2,14 @@
 
 namespace Observability\Laravel\Watchers;
 
+use Illuminate\Cache\Events\CacheFailedOver;
 use Illuminate\Cache\Events\CacheHit;
 use Illuminate\Cache\Events\CacheMissed;
 use Illuminate\Cache\Events\KeyForgotten;
 use Illuminate\Cache\Events\KeyWritten;
 use Illuminate\Support\Facades\Event;
 use Observability\Laravel\Client;
+use Observability\Laravel\IgnoreMatcher;
 use Observability\Laravel\TraceContext;
 use Throwable;
 
@@ -38,6 +40,10 @@ final class CacheWatcher
         Event::listen(KeyForgotten::class, function (KeyForgotten $event): void {
             $this->push('forget', $event->key, $event->storeName);
         });
+
+        Event::listen(CacheFailedOver::class, function (CacheFailedOver $event): void {
+            $this->push('failure', null, $event->storeName);
+        });
     }
 
     /**
@@ -66,9 +72,13 @@ final class CacheWatcher
         }
     }
 
-    private function push(string $operation, string $key, ?string $store, ?bool $hit = null): void
+    private function push(string $operation, ?string $key, ?string $store, ?bool $hit = null): void
     {
         if (! (bool) config('observability.collectors.cache', true)) {
+            return;
+        }
+
+        if ($key !== null && $key !== '' && $this->shouldIgnoreKey($key)) {
             return;
         }
 
@@ -78,10 +88,13 @@ final class CacheWatcher
 
         $payload = [
             'operation' => $operation,
-            'key' => $key,
             'store' => $store,
             'duration_ms' => 0,
         ];
+
+        if ($key !== null && $key !== '') {
+            $payload['key'] = $key;
+        }
 
         if ($hit !== null) {
             $payload['hit'] = $hit;
@@ -93,5 +106,33 @@ final class CacheWatcher
             'trace_id' => $this->traceContext->get(),
             'payload' => $payload,
         ];
+    }
+
+    private function shouldIgnoreKey(string $key): bool
+    {
+        $configured = config('observability.ignore.cache_keys', []);
+        $patterns = is_array($configured) ? IgnoreMatcher::normalizeList($configured) : [];
+
+        if ($patterns === []) {
+            $patterns = [
+                'illuminate:*',
+                'framework/*',
+                'framework:*',
+                'laravel:*',
+                'pulse:*',
+                'nightwatch*',
+                'nightwatch:*',
+                'horizon*',
+                'horizon:*',
+                'telescope:*',
+                'livewire:*',
+                'filament:*',
+                'boost:*',
+                'observability:*',
+                'inspector:*',
+            ];
+        }
+
+        return IgnoreMatcher::matches($key, $patterns);
     }
 }

@@ -37,6 +37,7 @@ final class ExceptionReporter
         bool $sourceContextEnabled = true,
         int $maxContextFrames = self::MAX_CONTEXT_FRAMES,
         int $maxStackFrames = self::MAX_STACK_FRAMES,
+        private readonly ?TraceContext $traceContext = null,
     ) {
         $this->codeContext = $codeContext ?? new CodeContextReader;
         $this->paths = $paths ?? new FramePathClassifier;
@@ -48,13 +49,22 @@ final class ExceptionReporter
     public function report(Throwable $throwable, bool $handled = false): void
     {
         try {
-            $this->client->send([
-                [
-                    'type' => 'exception',
-                    'occurred_at' => now()->toIso8601String(),
-                    'payload' => $this->payload($throwable, $handled),
-                ],
-            ]);
+            // DAT-031: force-sample the active trace so request context is kept even if unsampled.
+            $this->traceContext?->forceSample();
+            $traceId = $this->traceContext?->get();
+
+            $event = [
+                'type' => 'exception',
+                'occurred_at' => now()->toIso8601String(),
+                'force_sample' => true,
+                'payload' => $this->payload($throwable, $handled),
+            ];
+
+            if ($traceId !== null && $traceId !== '') {
+                $event['trace_id'] = $traceId;
+            }
+
+            $this->client->send([$event], $traceId);
         } catch (Throwable) {
             // Monitoring must never break the host application.
         }

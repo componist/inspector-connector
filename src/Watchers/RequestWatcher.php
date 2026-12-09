@@ -27,6 +27,7 @@ final class RequestWatcher
         private readonly Client $client,
         private readonly TraceContext $traceContext,
         private readonly CacheWatcher $cacheWatcher,
+        private readonly ViewWatcher $viewWatcher,
     ) {}
 
     public function register(): void
@@ -76,6 +77,7 @@ final class RequestWatcher
             && $this->queries === []
             && ! (bool) config('observability.collectors.cache', true)
             && ! (bool) config('observability.collectors.middleware', true)
+            && ! (bool) config('observability.collectors.views', true)
         ) {
             return;
         }
@@ -133,7 +135,7 @@ final class RequestWatcher
             }
         }
 
-        $events = [...$events, ...$this->cacheWatcher->drain()];
+        $events = [...$events, ...$this->cacheWatcher->drain(), ...$this->viewWatcher->drain()];
 
         if ($events === []) {
             $this->traceContext->clear();
