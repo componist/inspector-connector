@@ -28,6 +28,13 @@ final class RemoteConfig
         'middleware' => 'middleware',
         'host' => 'host',
         'host_service' => 'host',
+        'db.deadlock' => 'db_deadlocks',
+        'db.lock_sample' => 'db_locks',
+        'db.table_stats' => 'db_table_stats',
+        'db.schema_snapshot' => 'db_schema',
+        'db.query_plan' => 'db_query_plans',
+        'db.connection_sample' => 'db_connections',
+        'db.replication' => 'db_replication',
     ];
 
     public function __construct(

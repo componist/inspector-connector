@@ -8,8 +8,11 @@ use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Support\ServiceProvider;
 use Observability\Laravel\Console\TestConnectionCommand;
+use Observability\Laravel\Database\DeadlockDetector;
+use Observability\Laravel\Database\SlowQueryPlanBuffer;
 use Observability\Laravel\Watchers\CacheWatcher;
 use Observability\Laravel\Watchers\CommandWatcher;
+use Observability\Laravel\Watchers\DatabaseIntelligenceWatcher;
 use Observability\Laravel\Watchers\HostMetricsWatcher;
 use Observability\Laravel\Watchers\HttpClientWatcher;
 use Observability\Laravel\Watchers\JobWatcher;
@@ -113,6 +116,8 @@ class ObservabilityServiceProvider extends ServiceProvider
         $this->app->singleton(NotificationWatcher::class);
         $this->app->singleton(LivewireWatcher::class);
         $this->app->singleton(HostMetricsWatcher::class);
+        $this->app->singleton(SlowQueryPlanBuffer::class);
+        $this->app->singleton(DatabaseIntelligenceWatcher::class);
     }
 
     public function boot(): void
@@ -169,6 +174,26 @@ class ObservabilityServiceProvider extends ServiceProvider
                     $this->app->make(ExceptionReporter::class)->report($throwable, handled: false);
                 } catch (Throwable) {
                     // Exception reporting must never break the host handler chain.
+                }
+
+                try {
+                    if (
+                        (bool) config('observability.collectors.db_deadlocks', true)
+                        && DeadlockDetector::matches($throwable)
+                    ) {
+                        $details = DeadlockDetector::details($throwable);
+                        $this->app->make(Client::class)->send([[
+                            'type' => 'db.deadlock',
+                            'occurred_at' => now()->toIso8601String(),
+                            'force_sample' => true,
+                            'payload' => [
+                                'connection' => 'default',
+                                ...$details,
+                            ],
+                        ]]);
+                    }
+                } catch (Throwable) {
+                    // Deadlock reporting must never break the host handler chain.
                 }
             });
         }
@@ -227,6 +252,17 @@ class ObservabilityServiceProvider extends ServiceProvider
 
         if ((bool) config('observability.collectors.host', true)) {
             $this->app->make(HostMetricsWatcher::class)->register();
+        }
+
+        if (
+            (bool) config('observability.collectors.db_locks', true)
+            || (bool) config('observability.collectors.db_connections', true)
+            || (bool) config('observability.collectors.db_replication', true)
+            || (bool) config('observability.collectors.db_table_stats', false)
+            || (bool) config('observability.collectors.db_query_plans', false)
+            || (bool) config('observability.collectors.db_schema', false)
+        ) {
+            $this->app->make(DatabaseIntelligenceWatcher::class)->register();
         }
     }
 

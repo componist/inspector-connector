@@ -36,7 +36,12 @@ final class DatabaseSection implements HostSnapshotSection
 
             if (in_array($driver, ['mysql', 'mariadb'], true)) {
                 $threads = $connection->selectOne("SHOW STATUS LIKE 'Threads_connected'");
+                $running = $connection->selectOne("SHOW STATUS LIKE 'Threads_running'");
+                $max = $connection->selectOne("SHOW VARIABLES LIKE 'max_connections'");
                 $payload['threads_connected'] = isset($threads->Value) ? (int) $threads->Value : null;
+                $payload['threads_running'] = isset($running->Value) ? (int) $running->Value : null;
+                $payload['max_connections'] = isset($max->Value) ? (int) $max->Value : null;
+                $payload['connections'] = $payload['threads_connected'];
             }
 
             if ($driver === 'pgsql') {

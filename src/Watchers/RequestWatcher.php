@@ -9,6 +9,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 use Observability\Laravel\Client;
+use Observability\Laravel\Database\ExplainSqlGuard;
+use Observability\Laravel\Database\SlowQueryPlanBuffer;
 use Observability\Laravel\IgnoreMatcher;
 use Observability\Laravel\TraceContext;
 use Symfony\Component\HttpFoundation\Response;
@@ -28,6 +30,7 @@ final class RequestWatcher
         private readonly TraceContext $traceContext,
         private readonly CacheWatcher $cacheWatcher,
         private readonly ViewWatcher $viewWatcher,
+        private readonly SlowQueryPlanBuffer $slowQueryPlanBuffer,
     ) {}
 
     public function register(): void
@@ -41,11 +44,25 @@ final class RequestWatcher
                 return;
             }
 
+            $durationMs = (float) $event->time;
             $this->queries[] = [
                 'sql' => $event->sql,
                 'connection' => $event->connectionName,
-                'duration_ms' => (float) $event->time,
+                'duration_ms' => $durationMs,
             ];
+
+            if ((bool) config('observability.collectors.db_query_plans', false)) {
+                $threshold = (float) config('observability.slow_query_ms', 100);
+                if ($durationMs >= $threshold && ExplainSqlGuard::isSafe($event->sql)) {
+                    $fingerprint = hash('sha256', $event->sql);
+                    $this->slowQueryPlanBuffer->push(
+                        $event->sql,
+                        (string) $event->connectionName,
+                        $fingerprint,
+                        $durationMs,
+                    );
+                }
+            }
         });
 
         Event::listen(RequestHandled::class, function (RequestHandled $event): void {
