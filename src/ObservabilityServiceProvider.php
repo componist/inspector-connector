@@ -16,13 +16,17 @@ use Observability\Laravel\Watchers\DatabaseIntelligenceWatcher;
 use Observability\Laravel\Watchers\HostMetricsWatcher;
 use Observability\Laravel\Watchers\HttpClientWatcher;
 use Observability\Laravel\Watchers\JobWatcher;
+use Observability\Laravel\Watchers\ListenerWatcher;
 use Observability\Laravel\Watchers\LivewireWatcher;
 use Observability\Laravel\Watchers\LogWatcher;
 use Observability\Laravel\Watchers\MailWatcher;
 use Observability\Laravel\Watchers\NotificationWatcher;
+use Observability\Laravel\Watchers\OctaneWatcher;
 use Observability\Laravel\Watchers\RequestWatcher;
 use Observability\Laravel\Watchers\ScheduleWatcher;
 use Observability\Laravel\Watchers\ViewWatcher;
+use Observability\Laravel\Watchers\WebhookWatcher;
+use Observability\Laravel\Watchers\WebsocketWatcher;
 use Throwable;
 
 class ObservabilityServiceProvider extends ServiceProvider
@@ -114,6 +118,10 @@ class ObservabilityServiceProvider extends ServiceProvider
         $this->app->singleton(LogWatcher::class);
         $this->app->singleton(MailWatcher::class);
         $this->app->singleton(NotificationWatcher::class);
+        $this->app->singleton(ListenerWatcher::class);
+        $this->app->singleton(WebhookWatcher::class);
+        $this->app->singleton(WebsocketWatcher::class);
+        $this->app->singleton(OctaneWatcher::class);
         $this->app->singleton(LivewireWatcher::class);
         $this->app->singleton(HostMetricsWatcher::class);
         $this->app->singleton(SlowQueryPlanBuffer::class);
@@ -244,6 +252,22 @@ class ObservabilityServiceProvider extends ServiceProvider
 
         if ((bool) config('observability.collectors.notification', true)) {
             $this->app->make(NotificationWatcher::class)->register();
+        }
+
+        if ((bool) config('observability.collectors.listener', true)) {
+            $this->app->make(ListenerWatcher::class)->register();
+        }
+
+        if (! $this->app->runningInConsole() && (bool) config('observability.collectors.webhook', true)) {
+            $this->app->make(WebhookWatcher::class)->register();
+        }
+
+        if ((bool) config('observability.collectors.websocket', true)) {
+            $this->app->make(WebsocketWatcher::class)->register();
+        }
+
+        if ((bool) config('observability.collectors.octane', true)) {
+            $this->app->make(OctaneWatcher::class)->register();
         }
 
         if ((bool) config('observability.collectors.livewire', true)) {

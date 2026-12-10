@@ -56,6 +56,10 @@ return [
         'cache' => (bool) env('OBSERVABILITY_COLLECT_CACHE', true),
         'mail' => (bool) env('OBSERVABILITY_COLLECT_MAIL', true),
         'notification' => (bool) env('OBSERVABILITY_COLLECT_NOTIFICATION', true),
+        'listener' => (bool) env('OBSERVABILITY_COLLECT_LISTENER', true),
+        'webhook' => (bool) env('OBSERVABILITY_COLLECT_WEBHOOK', true),
+        'websocket' => (bool) env('OBSERVABILITY_COLLECT_WEBSOCKET', true),
+        'octane' => (bool) env('OBSERVABILITY_COLLECT_OCTANE', true),
         'middleware' => (bool) env('OBSERVABILITY_COLLECT_MIDDLEWARE', true),
         'livewire' => (bool) env('OBSERVABILITY_COLLECT_LIVEWIRE', true),
         'views' => (bool) env('OBSERVABILITY_COLLECT_VIEWS', true),
@@ -85,6 +89,15 @@ return [
         'source_context_radius' => (int) env('OBSERVABILITY_EXCEPTION_SOURCE_RADIUS', 5),
         'source_context_max_frames' => (int) env('OBSERVABILITY_EXCEPTION_SOURCE_MAX_FRAMES', 8),
         'max_stack_frames' => (int) env('OBSERVABILITY_EXCEPTION_MAX_STACK_FRAMES', 60),
+    ],
+    'webhooks' => [
+        'paths' => array_values(array_filter(array_map(
+            static fn (string $path): string => trim($path),
+            explode(',', (string) env(
+                'OBSERVABILITY_WEBHOOK_PATHS',
+                'webhooks,webhooks/*,webhook,webhook/*,*/webhooks,*/webhooks/*,*/webhook,*/webhook/*',
+            )),
+        ))),
     ],
     'log_min_level' => env('OBSERVABILITY_LOG_MIN_LEVEL', 'info'),
     // Noise filters (union with RemoteConfig ignore when available). Exceptions still report.
@@ -123,6 +136,10 @@ return [
         'cache' => (int) env('OBSERVABILITY_SAMPLE_CACHE', 50),
         'mail' => (int) env('OBSERVABILITY_SAMPLE_MAIL', 100),
         'notification' => (int) env('OBSERVABILITY_SAMPLE_NOTIFICATION', 100),
+        'listener' => (int) env('OBSERVABILITY_SAMPLE_LISTENER', 25),
+        'webhook' => (int) env('OBSERVABILITY_SAMPLE_WEBHOOK', 100),
+        'websocket' => (int) env('OBSERVABILITY_SAMPLE_WEBSOCKET', 25),
+        'octane' => (int) env('OBSERVABILITY_SAMPLE_OCTANE', 100),
         'span' => (int) env('OBSERVABILITY_SAMPLE_SPAN', 100),
         'view' => (int) env('OBSERVABILITY_SAMPLE_VIEW', 100),
         'custom' => (int) env('OBSERVABILITY_SAMPLE_CUSTOM', 100),

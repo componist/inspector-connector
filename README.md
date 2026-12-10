@@ -107,7 +107,7 @@ Watchers register on boot once the SDK is enabled and a project key is set. Each
 | `OBSERVABILITY_COLLECT_MIDDLEWARE` | `true` | `span` (`kind=middleware`) | Route middleware names, without their own duration |
 | `OBSERVABILITY_COLLECT_LIVEWIRE` | `true` | `span` (`kind=livewire`) | `component.hydrate` / `component.dehydrate`, only when Livewire is installed |
 
-`*` means the platform can set that switch per environment through remote config. Platform type names are `exception`, `http`, `query`, `external_http`, `job`, `scheduler`, `command`, and `log`.
+`*` means the platform can set that switch per environment through remote config. Platform type names include `exception`, `http`, `query`, `external_http`, `job`, `scheduler`, `command`, `log`, `listener`, `webhook`, `websocket`, and `octane`.
 
 Per collector:
 
@@ -121,6 +121,20 @@ Per collector:
 - **Logs.** Level, message (max 4000 characters), optional channel. The context key `exception` is removed. Context larger than 4000 bytes of JSON becomes `{ "_truncated": true }`.
 - **Cache.** Operation `hit`, `miss`, `write`, or `forget`, plus key and store. At most 100 events per request; further events are dropped. The buffer is sent with the HTTP request.
 - **Livewire.** Component class and phase `hydrate` or `dehydrate`. If Livewire is not installed, the watcher registers nothing.
+
+Laravel depth (same event types the platform stores):
+
+| Env | Default | Event type | Source |
+|---|---|---|---|
+| `OBSERVABILITY_COLLECT_LISTENER` * | `true` | `listener` | Application class listeners. Closures are skipped. Framework namespaces (`Illuminate\`, `Laravel\`, `Symfony\`) are skipped. |
+| `OBSERVABILITY_COLLECT_WEBHOOK` * | `true` | `webhook` | `RequestHandled` when the path matches `OBSERVABILITY_WEBHOOK_PATHS` |
+| `OBSERVABILITY_COLLECT_WEBSOCKET` * | `true` | `websocket` | Reverb `MessageReceived` / `MessageSent`, only if those classes exist |
+| `OBSERVABILITY_COLLECT_OCTANE` * | `true` | `octane` | Octane request, tick, and worker events, only if `laravel/octane` is installed |
+
+- **Listeners.** Event class, listener class, status `handled` or `failed`, duration, `queued`. A failure sends `exception_class` only — never the message. Queued listeners (`ShouldQueue`) are reported when the `CallQueuedListener` job finishes. Sync listeners are timed in-process. Sampling default is 25.
+- **Webhooks.** Route name (or `webhook`), path without query string, HTTP status, outcome `accepted` / `rejected` / `failed`. Body, headers, and query are not sent. Default path patterns: `webhooks/*`, `webhook/*`, and the same patterns with a prefix segment. Override with `OBSERVABILITY_WEBHOOK_PATHS` (comma-separated `Str::is` patterns), for example `stripe/webhook`.
+- **WebSocket.** Channel, event name, direction `in` or `out`, status `message`, `connected` (subscribe), or `disconnected` (unsubscribe). `pusher:ping`, `pusher:pong`, and `pusher_internal:*` are dropped. The frame `data` field is not sent. Sampling default is 25. The platform still strips raw ids from the channel.
+- **Octane.** `server` is `swoole`, `roadrunner`, or `frankenphp`; anything else (including OpenSwoole) is sent as `unknown`. Metric is `request`, `tick`, or `worker`. Worker stop is `recycled`, worker error is `failed`. Memory is included. The exception message is not.
 
 ## Ignore paths & commands
 
@@ -187,6 +201,10 @@ Defaults in `config/observability.php`:
 | `scheduler` | `OBSERVABILITY_SAMPLE_SCHEDULER` | 100 |
 | `command` | `OBSERVABILITY_SAMPLE_COMMAND` | 100 |
 | `log` | `OBSERVABILITY_SAMPLE_LOG` | 25 |
+| `listener` | `OBSERVABILITY_SAMPLE_LISTENER` | 25 |
+| `webhook` | `OBSERVABILITY_SAMPLE_WEBHOOK` | 100 |
+| `websocket` | `OBSERVABILITY_SAMPLE_WEBSOCKET` | 25 |
+| `octane` | `OBSERVABILITY_SAMPLE_OCTANE` | 100 |
 | `cache` | `OBSERVABILITY_SAMPLE_CACHE` | 50 |
 | `span` | `OBSERVABILITY_SAMPLE_SPAN` | 100 |
 | `custom` | `OBSERVABILITY_SAMPLE_CUSTOM` | 100 |
