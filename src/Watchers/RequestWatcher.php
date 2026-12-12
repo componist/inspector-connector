@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
+use Observability\Laravel\BreadcrumbBuffer;
 use Observability\Laravel\Client;
 use Observability\Laravel\Database\ExplainSqlGuard;
 use Observability\Laravel\Database\SlowQueryPlanBuffer;
@@ -31,6 +32,7 @@ final class RequestWatcher
         private readonly CacheWatcher $cacheWatcher,
         private readonly ViewWatcher $viewWatcher,
         private readonly SlowQueryPlanBuffer $slowQueryPlanBuffer,
+        private readonly ?BreadcrumbBuffer $breadcrumbs = null,
     ) {}
 
     public function register(): void
@@ -38,6 +40,26 @@ final class RequestWatcher
         $this->startedAt = microtime(true);
         $this->traceId = str_replace('-', '', (string) Str::uuid());
         $this->traceContext->set($this->traceId);
+        $this->breadcrumbs?->clear();
+
+        try {
+            if (
+                (bool) config('observability.exceptions.breadcrumbs', true)
+                && $this->appRequest() !== null
+            ) {
+                $request = $this->appRequest();
+                $method = strtoupper($request->method());
+                $path = '/'.ltrim($request->path(), '/');
+                $this->breadcrumbs?->leave(
+                    'navigation',
+                    $method.' '.$path,
+                    'http',
+                    ['method' => $method, 'path' => $path],
+                );
+            }
+        } catch (Throwable) {
+            // Breadcrumbs must never break request instrumentation.
+        }
 
         DB::listen(function (QueryExecuted $event): void {
             if (! (bool) config('observability.collectors.queries', true)) {
@@ -50,6 +72,23 @@ final class RequestWatcher
                 'connection' => $event->connectionName,
                 'duration_ms' => $durationMs,
             ];
+
+            try {
+                if ((bool) config('observability.exceptions.breadcrumbs', true)) {
+                    $sql = mb_substr((string) $event->sql, 0, 200);
+                    $this->breadcrumbs?->leave(
+                        'query',
+                        $sql,
+                        'db',
+                        [
+                            'connection' => (string) $event->connectionName,
+                            'duration_ms' => (int) round($durationMs),
+                        ],
+                    );
+                }
+            } catch (Throwable) {
+                // Breadcrumbs must never break query instrumentation.
+            }
 
             if ((bool) config('observability.collectors.db_query_plans', false)) {
                 $threshold = (float) config('observability.slow_query_ms', 100);
@@ -68,6 +107,21 @@ final class RequestWatcher
         Event::listen(RequestHandled::class, function (RequestHandled $event): void {
             $this->flush($event->request, $event->response);
         });
+    }
+
+    private function appRequest(): ?Request
+    {
+        try {
+            if (! function_exists('request')) {
+                return null;
+            }
+
+            $request = request();
+
+            return $request instanceof Request ? $request : null;
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     private function flush(Request $request, Response $response): void

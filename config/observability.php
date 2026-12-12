@@ -89,6 +89,10 @@ return [
         'source_context_radius' => (int) env('OBSERVABILITY_EXCEPTION_SOURCE_RADIUS', 5),
         'source_context_max_frames' => (int) env('OBSERVABILITY_EXCEPTION_SOURCE_MAX_FRAMES', 8),
         'max_stack_frames' => (int) env('OBSERVABILITY_EXCEPTION_MAX_STACK_FRAMES', 60),
+        // APM-047: shutdown capture for fatal / OOM (best-effort; true OOM may still be incomplete).
+        'fatal_errors' => (bool) env('OBSERVABILITY_EXCEPTION_FATAL_ERRORS', true),
+        // APM-045: attach ring-buffer trail to exception payloads.
+        'breadcrumbs' => (bool) env('OBSERVABILITY_EXCEPTION_BREADCRUMBS', true),
     ],
     'webhooks' => [
         'paths' => array_values(array_filter(array_map(

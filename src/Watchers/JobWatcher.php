@@ -7,6 +7,7 @@ use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Support\Facades\Event;
+use Observability\Laravel\BreadcrumbBuffer;
 use Observability\Laravel\Client;
 use Throwable;
 
@@ -17,6 +18,7 @@ final class JobWatcher
 
     public function __construct(
         private readonly Client $client,
+        private readonly ?BreadcrumbBuffer $breadcrumbs = null,
     ) {}
 
     public function register(): void
@@ -25,12 +27,32 @@ final class JobWatcher
             $key = $this->jobKey($event->job);
             $this->startedAt[$key] = microtime(true);
 
+            $jobName = $event->job->resolveName();
+
+            try {
+                if ((bool) config('observability.exceptions.breadcrumbs', true)) {
+                    $this->breadcrumbs?->clear();
+                    $this->breadcrumbs?->leave(
+                        'job',
+                        'Processing '.$jobName,
+                        'queue',
+                        [
+                            'queue' => (string) $event->job->getQueue(),
+                            'connection' => (string) $event->connectionName,
+                            'attempts' => $event->job->attempts(),
+                        ],
+                    );
+                }
+            } catch (Throwable) {
+                // Breadcrumbs must never break job instrumentation.
+            }
+
             $this->send([
                 'type' => 'job',
                 'occurred_at' => now()->toIso8601String(),
                 'payload' => [
                     'job_uuid' => $this->nullableJobUuid($event->job),
-                    'job_name' => $event->job->resolveName(),
+                    'job_name' => $jobName,
                     'queue' => $event->job->getQueue(),
                     'connection' => $event->connectionName,
                     'status' => 'processing',

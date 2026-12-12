@@ -4,6 +4,7 @@ namespace Observability\Laravel\Watchers;
 
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Event;
+use Observability\Laravel\BreadcrumbBuffer;
 use Observability\Laravel\Client;
 use Observability\Laravel\TraceContext;
 use Throwable;
@@ -25,6 +26,7 @@ final class LogWatcher
     public function __construct(
         private readonly Client $client,
         private readonly TraceContext $traceContext,
+        private readonly ?BreadcrumbBuffer $breadcrumbs = null,
     ) {}
 
     public function register(): void
@@ -41,6 +43,20 @@ final class LogWatcher
             }
 
             $context = $this->sanitizeContext($event->context);
+            $message = mb_substr((string) $event->message, 0, 4000);
+
+            try {
+                if ((bool) config('observability.exceptions.breadcrumbs', true)) {
+                    $this->breadcrumbs?->leave(
+                        'log',
+                        '['.$level.'] '.$message,
+                        'log',
+                        ['level' => $level],
+                    );
+                }
+            } catch (Throwable) {
+                // Breadcrumbs must never break log instrumentation.
+            }
 
             try {
                 $this->client->send([[
@@ -49,7 +65,7 @@ final class LogWatcher
                     'trace_id' => $this->traceContext->get(),
                     'payload' => [
                         'level' => $level,
-                        'message' => mb_substr((string) $event->message, 0, 4000),
+                        'message' => $message,
                         'channel' => $this->channelFromContext($context),
                         'context' => $context,
                     ],

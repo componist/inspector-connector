@@ -5,6 +5,7 @@ namespace Observability\Laravel\Watchers;
 use Illuminate\Http\Client\Events\ConnectionFailed;
 use Illuminate\Http\Client\Events\ResponseReceived;
 use Illuminate\Support\Facades\Event;
+use Observability\Laravel\BreadcrumbBuffer;
 use Observability\Laravel\Client;
 use Observability\Laravel\TraceContext;
 use Throwable;
@@ -14,6 +15,7 @@ final class HttpClientWatcher
     public function __construct(
         private readonly Client $client,
         private readonly TraceContext $traceContext,
+        private readonly ?BreadcrumbBuffer $breadcrumbs = null,
     ) {}
 
     public function register(): void
@@ -33,16 +35,35 @@ final class HttpClientWatcher
             $durationMs = $transferStats !== null
                 ? (int) round(((float) $transferStats->getTransferTime()) * 1000)
                 : 0;
+            $method = $event->request->method();
+            $status = $event->response->status();
+
+            try {
+                if ((bool) config('observability.exceptions.breadcrumbs', true)) {
+                    $this->breadcrumbs?->leave(
+                        'http',
+                        strtoupper($method).' '.$url.', '.$status,
+                        'http',
+                        [
+                            'method' => $method,
+                            'status_code' => $status,
+                            'duration_ms' => $durationMs,
+                        ],
+                    );
+                }
+            } catch (Throwable) {
+                // Breadcrumbs must never break HTTP client instrumentation.
+            }
 
             $this->send([
                 'type' => 'external_http',
                 'occurred_at' => now()->toIso8601String(),
                 'trace_id' => $this->traceContext->get(),
                 'payload' => [
-                    'method' => $event->request->method(),
+                    'method' => $method,
                     'url' => $url,
                     'host' => parse_url($url, PHP_URL_HOST) ?: null,
-                    'status_code' => $event->response->status(),
+                    'status_code' => $status,
                     'duration_ms' => $durationMs,
                     'failed' => $event->response->serverError(),
                 ],

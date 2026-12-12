@@ -36,6 +36,7 @@ class ObservabilityServiceProvider extends ServiceProvider
         $this->mergeConfigFrom(__DIR__.'/../config/observability.php', 'observability');
 
         $this->app->singleton(TraceContext::class);
+        $this->app->singleton(BreadcrumbBuffer::class);
 
         $this->app->singleton(Client::class, function (Application $app): Client {
             $raw = $app->make('config')->get('observability');
@@ -79,8 +80,6 @@ class ObservabilityServiceProvider extends ServiceProvider
             );
         });
 
-        $this->app->singleton(Observability::class);
-
         $this->app->singleton(CodeContextReader::class, function (Application $app): CodeContextReader {
             $raw = $app->make('config')->get('observability.exceptions');
             $exceptions = is_array($raw) ? $raw : [];
@@ -105,6 +104,24 @@ class ObservabilityServiceProvider extends ServiceProvider
                 maxContextFrames: is_int($maxContext) ? $maxContext : ExceptionReporter::MAX_CONTEXT_FRAMES,
                 maxStackFrames: is_int($maxStack) ? $maxStack : ExceptionReporter::MAX_STACK_FRAMES,
                 traceContext: $app->make(TraceContext::class),
+                breadcrumbs: $app->make(BreadcrumbBuffer::class),
+            );
+        });
+
+        $this->app->singleton(FatalErrorReporter::class, function (Application $app): FatalErrorReporter {
+            return new FatalErrorReporter(
+                $app->make(Client::class),
+                $app->make(BreadcrumbBuffer::class),
+                $app->make(TraceContext::class),
+            );
+        });
+
+        $this->app->singleton(Observability::class, function (Application $app): Observability {
+            return new Observability(
+                $app->make(Client::class),
+                $app->make(TraceContext::class),
+                $app->make(BreadcrumbBuffer::class),
+                $app->make(ExceptionReporter::class),
             );
         });
 
@@ -204,6 +221,14 @@ class ObservabilityServiceProvider extends ServiceProvider
                     // Deadlock reporting must never break the host handler chain.
                 }
             });
+
+            if ((bool) config('observability.exceptions.fatal_errors', true)) {
+                try {
+                    $this->app->make(FatalErrorReporter::class)->register();
+                } catch (Throwable) {
+                    // Fatal registration must never break boot.
+                }
+            }
         }
 
         if ((bool) config('observability.collectors.cache', true)) {

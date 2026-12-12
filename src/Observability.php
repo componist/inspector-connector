@@ -10,7 +10,39 @@ final class Observability
     public function __construct(
         private readonly Client $client,
         private readonly TraceContext $traceContext,
+        private readonly ?BreadcrumbBuffer $breadcrumbs = null,
+        private readonly ?ExceptionReporter $exceptions = null,
     ) {}
+
+    /**
+     * Leave a trail event attached to the next exception report (APM-045).
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public function leaveBreadcrumb(
+        string $message,
+        string $type = 'default',
+        string $category = 'manual',
+        array $data = [],
+    ): void {
+        try {
+            $this->breadcrumbs?->leave($type, $message, $category, $data);
+        } catch (Throwable) {
+            // Monitoring must never break the host application.
+        }
+    }
+
+    /**
+     * Report a caught exception as handled (or unhandled when $handled=false).
+     */
+    public function report(Throwable $throwable, bool $handled = true): void
+    {
+        try {
+            $this->exceptions?->report($throwable, $handled);
+        } catch (Throwable) {
+            // Monitoring must never break the host application.
+        }
+    }
 
     /**
      * @param  array<string, mixed>  $attributes

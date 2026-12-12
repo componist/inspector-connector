@@ -38,6 +38,7 @@ final class ExceptionReporter
         int $maxContextFrames = self::MAX_CONTEXT_FRAMES,
         int $maxStackFrames = self::MAX_STACK_FRAMES,
         private readonly ?TraceContext $traceContext = null,
+        private readonly ?BreadcrumbBuffer $breadcrumbs = null,
     ) {
         $this->codeContext = $codeContext ?? new CodeContextReader;
         $this->paths = $paths ?? new FramePathClassifier;
@@ -103,6 +104,12 @@ final class ExceptionReporter
 
         if ($previous !== null) {
             $payload['previous'] = $previous;
+        }
+
+        $crumbs = $this->breadcrumbs?->all() ?? [];
+
+        if ($crumbs !== []) {
+            $payload['breadcrumbs'] = $crumbs;
         }
 
         return $payload;
@@ -315,6 +322,8 @@ final class ExceptionReporter
     }
 
     /**
+     * Flattened previous chain (APM-046): class/message/location + short stack, max depth 3.
+     *
      * @return array<string, mixed>|null
      */
     private function serializePrevious(?Throwable $previous, int $depth): ?array
@@ -328,6 +337,7 @@ final class ExceptionReporter
             'message' => $this->clipMessage($previous->getMessage()),
             'file' => $previous->getFile(),
             'line' => $previous->getLine(),
+            'stacktrace' => $this->previousFrames($previous),
         ];
 
         $nested = $this->serializePrevious($previous->getPrevious(), $depth + 1);
@@ -337,6 +347,48 @@ final class ExceptionReporter
         }
 
         return $payload;
+    }
+
+    /**
+     * Lightweight frames for previous exceptions (no source snippets).
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function previousFrames(Throwable $throwable): array
+    {
+        $frames = [[
+            'file' => $throwable->getFile(),
+            'line' => $throwable->getLine(),
+            'function' => null,
+            'class' => $throwable::class,
+        ]];
+
+        $limit = min(12, $this->maxStackFrames);
+
+        foreach ($throwable->getTrace() as $raw) {
+            if (count($frames) >= $limit) {
+                break;
+            }
+
+            if (! is_array($raw)) {
+                continue;
+            }
+
+            $frame = [
+                'file' => isset($raw['file']) && is_string($raw['file']) ? $raw['file'] : null,
+                'line' => isset($raw['line']) && is_int($raw['line']) ? $raw['line'] : null,
+                'function' => isset($raw['function']) && is_string($raw['function']) ? $raw['function'] : null,
+                'class' => isset($raw['class']) && is_string($raw['class']) ? $raw['class'] : null,
+            ];
+
+            if (isset($raw['type']) && is_string($raw['type']) && $raw['type'] !== '') {
+                $frame['type'] = $raw['type'];
+            }
+
+            $frames[] = $frame;
+        }
+
+        return $frames;
     }
 
     private function clipMessage(string $message): string
